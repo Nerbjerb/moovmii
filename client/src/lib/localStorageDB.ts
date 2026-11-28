@@ -29,6 +29,20 @@ export function saveSettings(
   return updated;
 }
 
+// Tile display items, in the user's order. Empty = this device uses rows.
+export type KioskTile = { id: string; position: number; line: string; stop: string; direction: string };
+export function getTiles(deviceId?: string): KioskTile[] {
+  const id = deviceId || getDeviceId();
+  const stored = localStorage.getItem(`kiosk_tiles_${id}`);
+  if (stored) {
+    try {
+      const t = JSON.parse(stored);
+      if (Array.isArray(t)) return t as KioskTile[];
+    } catch {}
+  }
+  return [];
+}
+
 export function getPreferences(deviceId?: string): KioskPreference[] {
   const id = deviceId || getDeviceId();
   const stored = localStorage.getItem(`kiosk_preferences_${id}`);

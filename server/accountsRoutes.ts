@@ -8,8 +8,9 @@ import { db } from "./db";
 import { requireAuth } from "./auth";
 import {
   devices, pairingCodes,
-  deviceSettings, deviceOnboarding, deviceFavorites, devicePreferences,
+  deviceSettings, deviceOnboarding, deviceFavorites, devicePreferences, deviceTiles,
 } from "@shared/authSchema";
+import { MAX_TRANSIT_TILES } from "@shared/tileLayout";
 
 // Full config for a device (by internal uuid). Shape mirrors the kiosk's needs.
 async function loadDeviceConfig(deviceUuid: string) {
@@ -23,6 +24,10 @@ async function loadDeviceConfig(deviceUuid: string) {
   const preferences = await db
     .select({ row: devicePreferences.row, line: devicePreferences.line, stop: devicePreferences.stop, direction: devicePreferences.direction })
     .from(devicePreferences).where(eq(devicePreferences.deviceId, deviceUuid)).orderBy(devicePreferences.row);
+  // Ordered tile list; non-empty means this device uses the tile display.
+  const tiles = await db
+    .select({ position: deviceTiles.position, line: deviceTiles.line, stop: deviceTiles.stop, direction: deviceTiles.direction })
+    .from(deviceTiles).where(eq(deviceTiles.deviceId, deviceUuid)).orderBy(deviceTiles.position);
   return {
     device: { id: dev.id, deviceId: dev.deviceId, name: dev.name, pairedAt: dev.pairedAt },
     configVersion: dev.configVersion,
@@ -34,6 +39,7 @@ async function loadDeviceConfig(deviceUuid: string) {
       : null,
     favorites,
     preferences,
+    tiles,
   };
 }
 
@@ -189,13 +195,13 @@ export function registerAccountRoutes(app: Express) {
     res.json(await loadDeviceConfig(dev.id));
   });
 
-  // Partial write: any of { name, settings, onboarding, favorites, preferences }.
-  // settings/onboarding merge (only provided fields change); favorites/preferences
-  // replace the whole list. Bumps configVersion so the tablet re-fetches.
+  // Partial write: any of { name, settings, onboarding, favorites, preferences, tiles }.
+  // settings/onboarding merge (only provided fields change); favorites/preferences/
+  // tiles replace the whole list. Bumps configVersion so the tablet re-fetches.
   app.put("/api/devices/:id/config", requireAuth, async (req, res) => {
     const dev = await ownedDevice(req, res);
     if (!dev) return;
-    const { name, settings, onboarding, favorites, preferences } = req.body || {};
+    const { name, settings, onboarding, favorites, preferences, tiles } = req.body || {};
     try {
       await db.transaction(async (tx) => {
         if (name !== undefined) {
@@ -235,6 +241,15 @@ export function registerAccountRoutes(app: Express) {
           if (preferences.length) {
             await tx.insert(devicePreferences).values(preferences.map((p: any) => ({
               deviceId: dev.id, row: p.row, line: p.line, stop: p.stop, direction: p.direction,
+            })));
+          }
+        }
+        if (Array.isArray(tiles)) {
+          await tx.delete(deviceTiles).where(eq(deviceTiles.deviceId, dev.id));
+          const kept = tiles.slice(0, MAX_TRANSIT_TILES);
+          if (kept.length) {
+            await tx.insert(deviceTiles).values(kept.map((t: any, i: number) => ({
+              deviceId: dev.id, position: i, line: t.line, stop: t.stop, direction: t.direction,
             })));
           }
         }

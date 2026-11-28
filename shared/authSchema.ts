@@ -103,6 +103,21 @@ export const devicePreferences = pgTable("device_preferences", {
   devicePrefRowUnique: uniqueIndex("device_preferences_row_unique").on(t.deviceId, t.row),
 }));
 
+// Tile display: the ordered list of items shown on the 4x3 tile grid. A device
+// with any rows here uses the tile screen; a device with none stays on the row
+// screen. Sizes/positions are derived from the order (shared/tileLayout.ts) and
+// are never stored. Citibike/driving items keep their details as JSON in `stop`.
+export const deviceTiles = pgTable("device_tiles", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  deviceId: varchar("device_id").notNull().references(() => devices.id, { onDelete: "cascade" }),
+  position: integer("position").notNull(),
+  line: text("line").notNull(),
+  stop: text("stop").notNull(),
+  direction: text("direction").notNull(),
+}, (t) => ({
+  deviceTilePosUnique: uniqueIndex("device_tiles_position_unique").on(t.deviceId, t.position),
+}));
+
 // Convenience row types
 export type Account = typeof accounts.$inferSelect;
 export type Identity = typeof identities.$inferSelect;
@@ -112,3 +127,4 @@ export type DeviceSettings = typeof deviceSettings.$inferSelect;
 export type DeviceOnboarding = typeof deviceOnboarding.$inferSelect;
 export type DeviceFavorite = typeof deviceFavorites.$inferSelect;
 export type DevicePreference = typeof devicePreferences.$inferSelect;
+export type DeviceTile = typeof deviceTiles.$inferSelect;

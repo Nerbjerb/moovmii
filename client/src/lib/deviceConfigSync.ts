@@ -47,6 +47,14 @@ export async function syncDeviceConfig(): Promise<boolean> {
     }));
     localStorage.setItem(`kiosk_favorites_${id}`, JSON.stringify(favs));
 
+    // Tile display: only devices with a saved tile list get this key, and the
+    // kiosk shows the tile screen only when it exists. Row devices never do.
+    const tiles = (cfg.tiles ?? []).map((t: any, i: number) => ({
+      id: `${id}-tile-${i}`, position: i, line: t.line, stop: t.stop, direction: t.direction,
+    }));
+    if (tiles.length) localStorage.setItem(`kiosk_tiles_${id}`, JSON.stringify(tiles));
+    else localStorage.removeItem(`kiosk_tiles_${id}`);
+
     localStorage.setItem(SYNCED_VERSION_KEY, String(state.configVersion));
     return true;
   } catch {
