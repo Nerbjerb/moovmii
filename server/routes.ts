@@ -1,5 +1,6 @@
 import type { Express } from "express";
 import { precipBadge } from "@shared/precipBadge";
+import { deviceWeatherLocation } from "./deviceWeatherLocation";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { mapOWMCodeToIcon } from "@shared/weatherIconMapper";
@@ -8,15 +9,19 @@ import { feedUrls, lineToFeedGroup, getSameColorLines, getStopId, getFeedUrlsFor
 import { insertKioskPreferenceSchema, insertKioskSettingsSchema } from "@shared/schema";
 import { registerAccountRoutes } from "./accountsRoutes";
 
-// Whether today's rain / snow has already begun (see /api/weather). In memory
-// only, so it resets if the server restarts mid-day.
-let precipStarted: { day: string; rain: boolean; snow: boolean } = { day: "", rain: false, snow: false };
+// Per weather location: whether today's rain / snow has already begun. In
+// memory only, so it resets if the server restarts mid-day.
+const precipMemory = new Map<string, { day: string; rain: boolean; snow: boolean }>();
+// Forecasts are reused for 10 minutes so nearby devices share one lookup.
+const forecastCache = new Map<string, { at: number; data: any }>();
+const FORECAST_TTL_MS = 10 * 60 * 1000;
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Account / device / pairing routes (phone + tablet)
   registerAccountRoutes(app);
 
-  // Weather API route - fetches current and 3-hour forecast for NYC
+  // Weather API route - current conditions and 3-hour forecast for the calling
+  // device's location (X-Device-Token), else the default location.
   app.get("/api/weather", async (req, res) => {
     try {
       const apiKey = process.env.OPENWEATHERMAP_API_KEY;
@@ -24,23 +29,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(500).json({ error: "OpenWeatherMap API key not configured" });
       }
 
-      // NYC coordinates (Broadway, Astoria area)
-      const lat = 40.7614;
-      const lon = -73.9176;
+      const { lat, lon } = await deviceWeatherLocation(req.header("x-device-token")?.trim());
+      const locationKey = `${lat},${lon}`;
 
-      // Fetch 5-day/3-hour forecast from OpenWeatherMap
-      const response = await fetch(
-        `https://api.openweathermap.org/data/2.5/forecast?lat=${lat}&lon=${lon}&appid=${apiKey}&units=imperial`
-      );
+      let data = forecastCache.get(locationKey);
+      if (!data || Date.now() - data.at > FORECAST_TTL_MS) {
+        // Fetch 5-day/3-hour forecast from OpenWeatherMap
+        const response = await fetch(
+          `https://api.openweathermap.org/data/2.5/forecast?lat=${lat}&lon=${lon}&appid=${apiKey}&units=imperial`
+        );
 
-      if (!response.ok) {
-        const errorText = await response.text();
-        console.error(`OpenWeatherMap API error (${response.status}): ${errorText}`);
-        throw new Error(`OpenWeatherMap API error: ${response.statusText}`);
+        if (!response.ok) {
+          const errorText = await response.text();
+          console.error(`OpenWeatherMap API error (${response.status}): ${errorText}`);
+          throw new Error(`OpenWeatherMap API error: ${response.statusText}`);
+        }
+
+        data = { at: Date.now(), data: await response.json() };
+        forecastCache.set(locationKey, data);
       }
+      return sendWeather(res, data.data, locationKey);
+    } catch (error) {
+      console.error("Error fetching weather:", error);
+      res.status(500).json({ error: "Failed to fetch weather data" });
+    }
+  });
 
-      const data = await response.json();
-
+  function sendWeather(res: any, data: any, locationKey: string) {
       // Helper to get all NYC date/time parts from UTC timestamp
       const getNYCParts = (utcTimestamp: number) => {
         const formatter = new Intl.DateTimeFormat("en-US", {
@@ -130,13 +145,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // that rain/snow has already begun. Additive: the row display keeps
       // using rainToday / snowToday above.
       const dayKey = `${todayNYC.year}-${todayNYC.month}-${todayNYC.day}`;
-      if (precipStarted.day !== dayKey) precipStarted = { day: dayKey, rain: false, snow: false };
+      let started = precipMemory.get(locationKey);
+      if (!started || started.day !== dayKey) {
+        started = { day: dayKey, rain: false, snow: false };
+        precipMemory.set(locationKey, started);
+      }
       const badge = precipBadge(
         data.list.map((item: any) => ({ dt: item.dt, weatherId: item.weather?.[0]?.id })),
         nowUTC,
-        precipStarted,
+        started,
       );
-      if (badge?.phase === "ending") precipStarted[badge.kind] = true;
+      if (badge?.phase === "ending") started[badge.kind] = true;
 
       // Format weather data for frontend
       const weatherData = {
@@ -149,11 +168,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
 
       res.json(weatherData);
-    } catch (error) {
-      console.error("Error fetching weather:", error);
-      res.status(500).json({ error: "Failed to fetch weather data" });
-    }
-  });
+  }
 
   // Subway API route - fetches real-time N/W train arrivals at Broadway-Astoria
   app.get("/api/subway", async (req, res) => {

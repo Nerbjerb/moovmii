@@ -16,7 +16,7 @@ import type { WeatherIconName } from "@shared/weatherIconMapper";
 import { getStopId, getSameColorLines, lineServesStop } from "@shared/stopMetadata";
 import moovmiiLogoV2 from "@assets/moovmii logo v2 (White).png";
 import { getDeviceId } from "@/lib/deviceId";
-import { syncDeviceConfig } from "@/lib/deviceConfigSync";
+import { syncDeviceConfig, getDeviceToken } from "@/lib/deviceConfigSync";
 import { savePreference, toggleFavorite as toggleStoredFavorite } from "@/lib/localStorageDB";
 import { getCitibikeShowParking } from "@/pages/CitibikePreferences";
 import { getScreenDimSettings, isDimActive } from "@/lib/screenDim";
@@ -136,6 +136,7 @@ export default function Kiosk() {
       if (changed && alive) {
         queryClient.invalidateQueries({ queryKey: ['/api/preferences', deviceId] });
         queryClient.invalidateQueries({ queryKey: ['/api/favorites', deviceId] });
+        queryClient.invalidateQueries({ queryKey: ['/api/weather'] });
         queryClient.invalidateQueries({ queryKey: ['/api/settings', deviceId] });
       }
     };
@@ -167,6 +168,7 @@ export default function Kiosk() {
         // sync pulled new config -> refetch; this effect re-runs with the new rows
         queryClient.invalidateQueries({ queryKey: ['/api/preferences', deviceId] });
         queryClient.invalidateQueries({ queryKey: ['/api/favorites', deviceId] });
+        queryClient.invalidateQueries({ queryKey: ['/api/weather'] });
         queryClient.invalidateQueries({ queryKey: ['/api/settings', deviceId] });
         return;
       }
@@ -469,6 +471,13 @@ export default function Kiosk() {
     snowToday: boolean;
   }>({
     queryKey: ['/api/weather'],
+    // Paired devices identify themselves so weather matches their setup location.
+    queryFn: async () => {
+      const token = getDeviceToken();
+      const res = await fetch('/api/weather', token ? { headers: { 'x-device-token': token } } : undefined);
+      if (!res.ok) throw new Error(`weather ${res.status}`);
+      return res.json();
+    },
     refetchInterval: 10 * 60 * 1000, // Refresh every 10 minutes
   });
 
