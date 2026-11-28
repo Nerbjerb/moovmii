@@ -62,7 +62,7 @@ interface WeatherTileProps {
   onEditClick?: () => void;
 }
 
-const weatherIcons: Record<WeatherIconName, string> = {
+export const weatherIcons: Record<WeatherIconName, string> = {
   'day-sunny': daySunnyIcon,
   'day-cloudy': dayCloudyIcon,
   'day-rain': dayRainIcon,

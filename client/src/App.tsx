@@ -23,6 +23,7 @@ import Onboarding from "@/pages/Onboarding";
 import PairDevice from "@/pages/PairDevice";
 import Pair from "@/pages/Pair";
 import Setup from "@/pages/Setup";
+import TilesPreview from "@/pages/TilesPreview";
 
 function Router() {
   return (
@@ -46,6 +47,7 @@ function Router() {
       <Route path="/pair-device" component={PairDevice} />
       <Route path="/pair" component={Pair} />
       <Route path="/setup/:id" component={Setup} />
+      <Route path="/tiles-preview" component={TilesPreview} />
     </Switch>
   );
 }

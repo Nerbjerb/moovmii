@@ -1,0 +1,143 @@
+// Train (1-, 2- and 3-tile), Citibike (1-tile) and driving (1-tile) cards.
+import { AlertMark, Bullet, Text, card, font, CARD_H, spanWidth } from "./parts";
+import citibikeLogo from "@assets/tiles/citibike-logo.png";
+import ebike from "@assets/tiles/ebike.svg";
+import ebikeBolt from "@assets/tiles/ebike-bolt.svg";
+import bike from "@assets/tiles/bike.svg";
+import carIcon from "@assets/tiles/car.png";
+import shieldNarrow from "@assets/interstate-shield.png";
+import shieldWide from "@assets/interstate-shield-wide.png";
+
+export type TrainData = {
+  direction: string;      // "Downtown", "To NY", …
+  destination: string;
+  subtitle: string;
+  arrivalMinutes: number[];
+  arrivalLines: string[];
+  alertLines?: string[];
+};
+export type CitibikeData = { ebikes: number; bikes: number; docks: number };
+export type DrivingData = { via: string; minutes: number; interstate?: string | null; delayed?: boolean };
+
+const vertical = (text: string) => (
+  <div style={{ position: "absolute", left: 17, top: CARD_H / 2, transform: "translate(-50%,-50%) rotate(-90deg)", fontFamily: font, fontSize: 12, color: "#fff", whiteSpace: "nowrap" }}>
+    {text}
+  </div>
+);
+const mins = (m: number | undefined) => (m === undefined ? "--" : m);
+
+export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) {
+  const { direction, destination, subtitle, arrivalMinutes, arrivalLines, alertLines = [] } = data;
+  const lineAt = (i: number) => arrivalLines[i] ?? arrivalLines[0] ?? "";
+  const alert = (i: number) => alertLines.includes(lineAt(i));
+  const box = { position: "relative" as const, width: spanWidth(span), height: CARD_H };
+
+  if (span === 1) {
+    return (
+      <div style={box}>
+        <div style={card(0, 246)} />
+        {vertical(direction)}
+        <Bullet line={lineAt(0)} x={29} y={23} size={32} alert={alert(0)} />
+        <Text x={66} y={16} size={20} bold maxWidth={98}>{destination}</Text>
+        <Text x={66} y={45} size={15} maxWidth={98}>{subtitle}</Text>
+        {[0, 1, 2].map((i) => arrivalMinutes[i] !== undefined && (
+          <div key={i}>
+            <Bullet line={lineAt(i)} x={169} y={5 + i * 24} size={18} alert={alert(i)} />
+            <Text x={192} y={3 + i * 24} size={20} bold maxWidth={26}>{arrivalMinutes[i]}</Text>
+            <Text x={220} y={12 + i * 24} size={10}>Min</Text>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  const wide = span === 3;
+  const mainW = wide ? 502 : 246;
+  const time = wide ? 446 : 221;
+  const textX = wide ? 110 : 90;
+  return (
+    <div style={box}>
+      <div style={card(0, mainW)} />
+      {vertical(direction)}
+      <Bullet line={lineAt(0)} x={wide ? 31 : 30} y={12} size={wide ? 53 : 54} alert={alert(0)} />
+      <Text x={textX} y={15} size={20} bold maxWidth={wide ? 290 : 105}>{destination}</Text>
+      <Text x={textX} y={44} size={15} maxWidth={wide ? 290 : 105}>{subtitle}</Text>
+      <Text x={time} y={9} size={32} bold center>{mins(arrivalMinutes[0])}</Text>
+      <Text x={time} y={51} size={14} center>Min</Text>
+      {[1, 2].map((i) => {
+        const x = mainW + 10 + (i - 1) * 128;
+        return (
+          <div key={i}>
+            <div style={card(x, 118)} />
+            <Bullet line={lineAt(i)} x={x + 12} y={20} size={39} alert={alert(i)} />
+            <Text x={x + 82} y={9} size={32} bold center>{mins(arrivalMinutes[i])}</Text>
+            <Text x={x + 82} y={51} size={14} center>Min</Text>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function CitibikeTile({ data }: { data: CitibikeData }) {
+  const dot = (left: number, width: number, fill: string) => (
+    <div style={{ position: "absolute", left, top: 28, width, height: 28, borderRadius: 28, backgroundColor: fill }} />
+  );
+  return (
+    <div style={{ position: "relative", width: 246, height: CARD_H }}>
+      <div style={card(0, 246)} />
+      <img src={citibikeLogo} alt="Citibike" style={{ position: "absolute", left: 19 - 26, top: 39 - 8, width: 52, height: 16, transform: "rotate(-90deg)" }} />
+      <div style={{ position: "absolute", left: 48, top: 24, width: 186, height: 35, borderRadius: 28, backgroundColor: "#ac2a9e" }} />
+      {dot(52, 28, "rgba(221,221,221,0.87)")}
+      <img src={ebike} alt="e-bikes" style={{ position: "absolute", left: 58, top: 34, width: 15, transform: "scaleX(-1)" }} />
+      <img src={ebikeBolt} alt="" style={{ position: "absolute", left: 59, top: 46, width: 12.4 }} />
+      <Text x={90} y={29} size={22} bold center>{data.ebikes}</Text>
+      {dot(110, 27, "#690061")}
+      <img src={bike} alt="bikes" style={{ position: "absolute", left: 114, top: 35, width: 18, transform: "scaleX(-1)" }} />
+      <Text x={151} y={29} size={22} bold center>{data.bikes}</Text>
+      {dot(176, 27, "#690061")}
+      <Text x={184} y={31} size={18} bold>P</Text>
+      <Text x={215} y={29} size={22} bold center>{data.docks}</Text>
+    </div>
+  );
+}
+
+export function DrivingTile({ data }: { data: DrivingData }) {
+  const hrs = Math.floor(data.minutes / 60);
+  const rest = data.minutes % 60;
+  const stack = (x: number, value: number, label: string) => (
+    <>
+      <Text x={x} y={data.delayed ? 1 : 9} size={40} bold center>{value}</Text>
+      <Text x={x} y={data.delayed ? 44 : 52} size={16} center>{label}</Text>
+    </>
+  );
+  return (
+    <div style={{ position: "relative", width: 246, height: CARD_H }}>
+      <div style={card(0, 246)} />
+      {data.interstate ? (
+        <div style={{ position: "absolute", left: 10, top: 16, width: 49, height: 49 }}>
+          <img src={data.interstate.length >= 3 ? shieldWide : shieldNarrow} alt={`I-${data.interstate}`} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+          <span style={{ position: "absolute", left: 0, right: 0, top: 17, textAlign: "center", fontFamily: font, fontWeight: 700, fontSize: data.interstate.length >= 3 ? 17 : 21, color: "#fff" }}>{data.interstate}</span>
+        </div>
+      ) : (
+        <img src={carIcon} alt="driving" style={{ position: "absolute", left: 11, top: 26, width: 40, height: 24, objectFit: "cover" }} />
+      )}
+      <div style={{ position: "absolute", left: 63, top: 0, height: CARD_H, width: hrs ? 76 : 98, display: "flex", alignItems: "center", fontFamily: font, fontSize: hrs ? 17 : 20, lineHeight: 1.15, color: "#fff", overflow: "hidden" }}>
+        <span>Via<br />{data.via}</span>
+      </div>
+      {hrs ? (
+        <>
+          {stack(159, hrs, "Hrs")}
+          <Text x={182} y={data.delayed ? 17 : 25} size={18} bold center>+</Text>
+          {stack(212, rest, "Mins")}
+        </>
+      ) : stack(196, rest, "Mins")}
+      {data.delayed && (
+        <div style={{ position: "absolute", left: 156, top: 60, width: 74, height: 15, borderRadius: 8, backgroundColor: "#ee352e" }}>
+          <AlertMark x={4} y={2} size={11} />
+          <Text x={20} y={2} size={9}>Traffic delay</Text>
+        </div>
+      )}
+    </div>
+  );
+}

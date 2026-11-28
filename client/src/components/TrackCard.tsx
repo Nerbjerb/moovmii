@@ -94,7 +94,7 @@ function ShrinkText({ text, maxWidth, fontSize, className, style }: {
 }
 
 // Map all subway lines to their icons
-const lineIcons: Record<string, string> = {
+export const lineIcons: Record<string, string> = {
   "1": icon1,
   "2": icon2,
   "3": icon3,
