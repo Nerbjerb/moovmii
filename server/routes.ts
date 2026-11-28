@@ -1,4 +1,5 @@
 import type { Express } from "express";
+import { precipBadge } from "@shared/precipBadge";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { mapOWMCodeToIcon } from "@shared/weatherIconMapper";
@@ -6,6 +7,10 @@ import GtfsRealtimeBindings from "gtfs-realtime-bindings";
 import { feedUrls, lineToFeedGroup, getSameColorLines, getStopId, getFeedUrlsForLines, njtStationCodeMap } from "@shared/stopMetadata";
 import { insertKioskPreferenceSchema, insertKioskSettingsSchema } from "@shared/schema";
 import { registerAccountRoutes } from "./accountsRoutes";
+
+// Whether today's rain / snow has already begun (see /api/weather). In memory
+// only, so it resets if the server restarts mid-day.
+let precipStarted: { day: string; rain: boolean; snow: boolean } = { day: "", rain: false, snow: false };
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Account / device / pairing routes (phone + tablet)
@@ -120,6 +125,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
         } catch (_e) { return false; }
       });
 
+      // Tile display badge: "Rain starting at 2PM" / "Rain ending at 8PM" (snow
+      // likewise). The forecast only lists future blocks, so remember per day
+      // that rain/snow has already begun. Additive: the row display keeps
+      // using rainToday / snowToday above.
+      const dayKey = `${todayNYC.year}-${todayNYC.month}-${todayNYC.day}`;
+      if (precipStarted.day !== dayKey) precipStarted = { day: dayKey, rain: false, snow: false };
+      const badge = precipBadge(
+        data.list.map((item: any) => ({ dt: item.dt, weatherId: item.weather?.[0]?.id })),
+        nowUTC,
+        precipStarted,
+      );
+      if (badge?.phase === "ending") precipStarted[badge.kind] = true;
+
       // Format weather data for frontend
       const weatherData = {
         icon: mapOWMCodeToIcon(currentForecast.weather[0].id, isDayTime(currentForecast.dt)),
@@ -127,6 +145,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         description: currentForecast.weather[0].main,
         rainToday,
         snowToday,
+        precipBadge: badge ? { kind: badge.kind, phase: badge.phase, text: badge.text } : null,
       };
 
       res.json(weatherData);
