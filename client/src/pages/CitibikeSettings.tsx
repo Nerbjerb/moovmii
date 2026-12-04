@@ -7,6 +7,7 @@ import { getDeviceId } from "@/lib/deviceId";
 import { savePreference, getPreferences } from "@/lib/localStorageDB";
 import type { CitibikeStation, CitibikeSlot } from "@/components/CitibikeDockRow";
 import { pressFlash } from "@/lib/pressFlash";
+import { searchDocks } from "@/lib/citibikeSearch";
 
 const font = { fontFamily: "Helvetica, Arial, sans-serif" };
 
@@ -91,14 +92,7 @@ export default function CitibikeSettings() {
 
   const filteredStations = useMemo(() => {
     if (!selectedBorough) return [];
-    const bounds = boroughBounds[selectedBorough];
-    if (!bounds) return [];
-    const inBorough = allStations.filter(
-      (s) => s.lat >= bounds.minLat && s.lat <= bounds.maxLat && s.lon >= bounds.minLng && s.lon <= bounds.maxLng
-    );
-    if (!searchQuery) return inBorough.slice(0, 30);
-    const q = searchQuery.toLowerCase();
-    return inBorough.filter((s) => s.name.toLowerCase().includes(q)).slice(0, 30);
+    return searchDocks(allStations, boroughBounds[selectedBorough], searchQuery);
   }, [allStations, selectedBorough, searchQuery]);
 
   const boroughName = boroughs.find((b) => b.id === selectedBorough)?.name ?? "";
