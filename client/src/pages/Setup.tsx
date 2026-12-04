@@ -7,6 +7,7 @@ import { getNearestSubwayPlatforms, getLineStations, getLinesAtStop, getStopDire
 import { getNearestPathPlatforms, getPathRouteStations, getPathRoutesAtStop, getPathStopDirections, pathDirLabel } from "@/lib/pathSuggest";
 import { lineToColor, pathRouteOrder, pathRouteShort, pathRouteColors } from "@shared/stopMetadata";
 import type { CitibikeStation, CitibikeSlot } from "@/components/CitibikeDockRow";
+import { searchDocks } from "@/lib/citibikeSearch";
 import moovmiiLogo from "@assets/moovmii logo v2 (White).png";
 import sirIcon from "@assets/moovmii/MTA Icons/src/svg/sir.svg";
 import pathIcon from "@assets/moovmii/MTA Icons/src/svg/PATH_logo_no_bg.png";
@@ -184,11 +185,7 @@ export default function Setup() {
   }, [cbStations, coords?.lat, coords?.lon]);
   const cbResults = useMemo<CitibikeStation[]>(() => {
     if (!cbBorough) return [];
-    const b = CB_BOUNDS[cbBorough];
-    if (!b) return [];
-    const inB = cbStations.filter((s) => s.lat >= b.minLat && s.lat <= b.maxLat && s.lon >= b.minLng && s.lon <= b.maxLng);
-    const q = cbSearch.trim().toLowerCase();
-    return (q ? inB.filter((s) => s.name.toLowerCase().includes(q)) : inB).slice(0, 30);
+    return searchDocks(cbStations, CB_BOUNDS[cbBorough], cbSearch);
   }, [cbStations, cbBorough, cbSearch]);
   const cbHas = (id: string) => cbSlots.some((s) => s.id === id);
   const cbToggle = (st: CitibikeStation) =>
