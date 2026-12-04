@@ -1345,6 +1345,55 @@ p{color:#888;font-size:13px}</style></head>
     }
   });
 
+  // Nearby bus suggestions for phone setup: stops close to a point, one entry
+  // per route + direction at its nearest stop, with the direction's headsign.
+  const busHeadsignCache = new Map<string, { at: number; byStop: Record<string, string> }>();
+  const busHeadsigns = async (routeId: string, apiKey: string): Promise<Record<string, string>> => {
+    const hit = busHeadsignCache.get(routeId);
+    if (hit && Date.now() - hit.at < 6 * 60 * 60 * 1000) return hit.byStop;
+    const r = await fetch(`https://bustime.mta.info/api/where/stops-for-route/${encodeURIComponent(routeId)}.json?key=${apiKey}&includePolylines=false&version=2`);
+    const byStop: Record<string, string> = {};
+    if (r.ok) {
+      const d = (await r.json()) as any;
+      for (const g of d.data?.entry?.stopGroupings || []) {
+        if (g.type !== "direction") continue;
+        for (const grp of g.stopGroups || []) for (const id of grp.stopIds || []) byStop[id] = grp.name?.name || "";
+      }
+    }
+    busHeadsignCache.set(routeId, { at: Date.now(), byStop });
+    return byStop;
+  };
+  app.get("/api/bus/nearby", async (req, res) => {
+    try {
+      const apiKey = process.env.MTA_BUS_API_KEY;
+      if (!apiKey) return res.status(500).json({ error: "MTA Bus API key not configured" });
+      const lat = Number(req.query.lat), lon = Number(req.query.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return res.status(400).json({ error: "lat and lon required" });
+      const r = await fetch(`https://bustime.mta.info/api/where/stops-for-location.json?lat=${lat}&lon=${lon}&latSpan=0.008&lonSpan=0.008&version=2&key=${apiKey}`);
+      if (!r.ok) return res.status(502).json({ error: "Failed to fetch nearby stops" });
+      const d = (await r.json()) as any;
+      const shortName: Record<string, string> = {};
+      for (const rt of d.data?.references?.routes || []) shortName[rt.id] = rt.shortName;
+      const meters = (s: any) => Math.round(Math.hypot((s.lat - lat) * 111320, (s.lon - lon) * 111320 * Math.cos((lat * Math.PI) / 180)));
+      const stops = [...(d.data?.list || [])].sort((a, b) => meters(a) - meters(b)).slice(0, 10);
+      const seen = new Set<string>();
+      const out: any[] = [];
+      for (const stop of stops) {
+        for (const routeId of stop.routeIds || []) {
+          const headsign = (await busHeadsigns(routeId, apiKey))[stop.id] || "";
+          const key = `${routeId}|${headsign}`;
+          if (seen.has(key)) continue; // nearest stop wins for each route + direction
+          seen.add(key);
+          out.push({ routeId, shortName: shortName[routeId] || routeId.split("_").pop(), stopId: stop.id, stopName: stop.name, headsign, meters: meters(stop) });
+        }
+      }
+      res.json({ suggestions: out.slice(0, 10) });
+    } catch (error) {
+      console.error("Error fetching nearby buses:", error);
+      res.status(500).json({ error: "Failed to fetch nearby buses" });
+    }
+  });
+
   // Bus Arrivals API - fetches real-time arrivals for a stop
   app.get("/api/bus/arrivals", async (req, res) => {
     try {

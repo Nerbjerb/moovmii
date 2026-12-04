@@ -722,6 +722,13 @@ export default function Kiosk() {
     }
   };
 
+  // Bus feeds send names in capitals; show them like the row screen does
+  // ("STEINWAY ST/31 AV" -> "Steinway St/31 Av"), keeping common abbreviations.
+  const KEEP_UPPER = ['LES', 'JFK', 'NYC', 'WTC', 'NJ', 'NY', 'SBS', 'LIRR', 'MNR', 'PATH'];
+  const busCase = (text: string) =>
+    text.toLowerCase().replace(/[a-z0-9']+/g, (w) => (KEEP_UPPER.includes(w.toUpperCase()) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)))
+      .replace(/ Via /g, ' via ').replace(/Select Bus/gi, 'SBS');
+
   // Direction wording per mode (same rules as TrackCard).
   const tileDirection = (line: string, direction: string) => {
     if (line.startsWith('PATH-')) return direction === 'Uptown' || direction === 'To NY' ? 'To NY' : 'To NJ';
@@ -759,15 +766,17 @@ export default function Kiosk() {
     const raw = tileArrivals[trainTiles.indexOf(t)]?.data as SubwayArrival | undefined;
     const track = padArrivals(applyCommuteFilter(raw || fallback(pref, t.line)));
     const lines = track.arrivalLines.length ? track.arrivalLines : [t.line];
+    const fix = (text: string) => (track.isBus ? busCase(text) : text);
     return {
-      id, kind: 'train', label: getStationLabel(pref, track) ?? t.stop,
+      id, kind: 'train', label: fix(getStationLabel(pref, track) ?? t.stop),
       data: {
         direction: track.isBus ? 'Bus' : tileDirection(t.line, track.direction === 'Loading' ? t.direction : track.direction),
-        destination: track.destination.split('-')[0].trim(),
-        subtitle: track.subtitle,
+        destination: fix(track.destination.split('-')[0].trim()),
+        subtitle: fix(track.subtitle),
         arrivalMinutes: track.arrivalMinutes,
         arrivalLines: lines,
         alertLines: Array.from(new Set([t.line, ...lines])).filter((l) => hasAlertForLine(l)),
+        isBus: !!track.isBus,
       },
     };
   });

@@ -59,7 +59,18 @@ type SubPhase = "suggest" | "lines" | "stations";
 type StopCfg = { name: string; dirs: string[]; lines: string[] };
 
 // Modes that have a config sub-flow on the phone. Sequenced in MODES order.
-const CONFIG_MODES = ["subway", "path", "citibike"];
+const CONFIG_MODES = ["subway", "path", "citibike", "nycbus"];
+// Modes with their own screens instead of the shared suggest/routes/stations flow.
+const BESPOKE = ["citibike", "nycbus"];
+const BUS_BOROUGHS = [
+  { id: "manhattan", name: "Manhattan" }, { id: "brooklyn", name: "Brooklyn" }, { id: "queens", name: "Queens" },
+  { id: "bronx", name: "Bronx" }, { id: "staten_island", name: "Staten Island" },
+];
+type BusPick = { routeId: string; shortName: string; stopId: string; stopName: string; headsign: string };
+type BusRoute = { id: string; shortName: string; longName: string };
+type BusDir = { directionId: string; headsign: string; stops: { id: string; name: string }[] };
+// "30 AV/STEINWAY ST" -> "30 Av/Steinway St"
+const titleCase = (t: string) => t.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
 
 // Citibike borough filters (mirrors the tablet Citibike screen).
 const CB_BOROUGHS = [
@@ -159,6 +170,16 @@ export default function Setup() {
   const [cbBorough, setCbBorough] = useState<string | null>(null);
   const [cbSearch, setCbSearch] = useState("");
 
+  // NYC bus: nearby suggestions, then borough -> route -> direction -> stop
+  const [busSuggest, setBusSuggest] = useState<BusPick[] | null>(null);
+  const [busSel, setBusSel] = useState<Record<string, BusPick>>({});
+  const [busBorough, setBusBorough] = useState<string | null>(null);
+  const [busRoutes, setBusRoutes] = useState<BusRoute[] | null>(null);
+  const [busRoute, setBusRoute] = useState<BusRoute | null>(null);
+  const [busDirs, setBusDirs] = useState<BusDir[] | null>(null);
+  const [busDirIdx, setBusDirIdx] = useState(0);
+  const [busFilter, setBusFilter] = useState("");
+
   const locWord = (locationType === "Other" ? otherLabel : locationType) || "space";
 
   // The selected modes that actually have a config flow, in configure order.
@@ -168,7 +189,7 @@ export default function Setup() {
   // Nearby suggestions are derived from the active mode + coords, so they're
   // always correct for the current mode (even after Back crosses mode boundaries).
   const realPlatforms = useMemo<SuggestedPlatform[] | null>(() => {
-    if (step !== "subway" || activeMode === "citibike") return null;
+    if (step !== "subway" || BESPOKE.includes(activeMode)) return null;
     if (!coords) return [];
     return adapter.getNearby(coords.lat, coords.lon);
   }, [step, activeMode, adapter, coords?.lat, coords?.lon]);
@@ -181,6 +202,37 @@ export default function Setup() {
       .then((d) => setCbStations(Array.isArray(d) ? d : []))
       .catch(() => {});
   }, [activeMode, cbStations.length]);
+  useEffect(() => {
+    if (activeMode !== "nycbus" || !coords || busSuggest !== null) return;
+    fetch(`/api/bus/nearby?lat=${coords.lat}&lon=${coords.lon}`)
+      .then((r) => (r.ok ? r.json() : { suggestions: [] }))
+      .then((d) => setBusSuggest(Array.isArray(d.suggestions) ? d.suggestions : []))
+      .catch(() => setBusSuggest([]));
+  }, [activeMode, coords?.lat, coords?.lon, busSuggest]);
+  useEffect(() => {
+    if (!busBorough) return;
+    setBusRoutes(null);
+    fetch(`/api/bus/routes/${busBorough}`)
+      .then((r) => (r.ok ? r.json() : { routes: [] }))
+      .then((d) => setBusRoutes(Array.isArray(d.routes) ? d.routes : []))
+      .catch(() => setBusRoutes([]));
+  }, [busBorough]);
+  useEffect(() => {
+    if (!busRoute) return;
+    setBusDirs(null);
+    fetch(`/api/bus/stops/${encodeURIComponent(busRoute.id)}`)
+      .then((r) => (r.ok ? r.json() : { directions: [] }))
+      .then((d) => setBusDirs(Array.isArray(d.directions) ? d.directions : []))
+      .catch(() => setBusDirs([]));
+  }, [busRoute]);
+  const busKey = (b: BusPick) => `${b.routeId}|${b.stopId}`;
+  const busToggle = (b: BusPick) =>
+    setBusSel((prev) => {
+      const next = { ...prev };
+      if (next[busKey(b)]) delete next[busKey(b)]; else next[busKey(b)] = b;
+      return next;
+    });
+
   const cbNearby = useMemo<CitibikeStation[]>(() => {
     if (!coords || !cbStations.length) return [];
     return [...cbStations]
@@ -302,6 +354,8 @@ export default function Setup() {
     setExpanded(null);
     setCbBorough(null);
     setCbSearch("");
+    setBusRoute(null);
+    setBusFilter("");
     setSubPhase(c ? "suggest" : "lines");
   };
   const enterConfig = async () => {
@@ -363,6 +417,9 @@ export default function Setup() {
       };
       byKey.set(key, d);
       out.push(d);
+    }
+    for (const b of Object.values(busSel)) {
+      out.push({ key: `bus|${busKey(b)}`, line: b.routeId, stop: b.stopId, direction: "Uptown", mode: "bus", title: titleCase(b.stopName), sub: b.headsign ? `To ${titleCase(b.headsign)}` : "Bus", lines: [b.shortName] });
     }
     for (const dock of cbSlots) {
       out.push({ key: `cb|${dock.id}`, line: "CITIBIKE", stop: JSON.stringify({ id: dock.id, name: dock.name }), direction: "citibike", mode: "citibike", title: dock.name, sub: "Citi Bike dock", lines: [] });
@@ -569,7 +626,7 @@ export default function Setup() {
           </StepBody>
         )}
 
-        {step === "subway" && activeMode !== "citibike" && subPhase === "suggest" && (
+        {step === "subway" && !BESPOKE.includes(activeMode) && subPhase === "suggest" && (
           <StepBody title={adapter.title} subtitle="We recommend these stations based on your location">
             <div style={{ display: "flex", flexDirection: "column", gap: "9px", overflowY: "auto" }}>
               {realPlatforms === null ? <Dim>Finding nearby platforms…</Dim> : realPlatforms.length === 0 ? <Dim>No suggestions — add platforms below.</Dim> :
@@ -593,7 +650,7 @@ export default function Setup() {
           </StepBody>
         )}
 
-        {step === "subway" && activeMode !== "citibike" && subPhase === "lines" && (
+        {step === "subway" && !BESPOKE.includes(activeMode) && subPhase === "lines" && (
           <StepBody title={adapter.title} subtitle="Which lines do you use? Lines from previous screens are selected.">
             <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", justifyContent: "center", overflowY: "auto" }}>
               {adapter.routes.map((r) => (
@@ -604,7 +661,7 @@ export default function Setup() {
           </StepBody>
         )}
 
-        {step === "subway" && activeMode !== "citibike" && subPhase === "stations" && curLine && (
+        {step === "subway" && !BESPOKE.includes(activeMode) && subPhase === "stations" && curLine && (
           <StepBody title={adapter.title} subtitleNode={<><span>Select platform for</span><RouteInline meta={adapter.routeMeta(curLine)} /></>}>
             <div className="show-scrollbar" style={{ overflowY: "auto", flex: 1, minHeight: 0, paddingLeft: "4px" }}>
               {adapter.getRouteStations(curLine).map((st) => {
@@ -730,6 +787,84 @@ export default function Setup() {
           </StepBody>
         )}
 
+        {step === "subway" && activeMode === "nycbus" && subPhase === "suggest" && (
+          <StepBody title="Bus Setup" subtitle="Buses near your address">
+            <div style={{ display: "flex", flexDirection: "column", gap: "9px", overflowY: "auto" }}>
+              {busSuggest === null ? <Dim>Finding nearby buses…</Dim> : busSuggest.length === 0 ? <Dim>No nearby buses found. Add one below.</Dim> :
+                busSuggest.map((b) => {
+                  const on = !!busSel[busKey(b)];
+                  return (
+                    <button key={busKey(b)} onClick={() => busToggle(b)} style={rowStyle(on, 58)}>
+                      <BusBadge name={b.shortName} />
+                      <div style={{ flex: 1, textAlign: "left", minWidth: 0 }}>
+                        <div style={{ fontSize: "15px", fontWeight: 700 }}>{titleCase(b.stopName)}</div>
+                        <div style={{ fontSize: "12px", color: on ? "#bbb" : "#999" }}>{b.headsign ? `To ${titleCase(b.headsign)}` : "Bus"}</div>
+                      </div>
+                      {on && <Check className="w-5 h-5" style={{ color: YELLOW, flexShrink: 0 }} />}
+                    </button>
+                  );
+                })}
+              <button onClick={() => setAddOther((v) => !v)} style={{ ...rowStyle(addOther, 56), justifyContent: "center", color: addOther ? "#fff" : "#ddd" }}>
+                <span style={{ fontSize: "14px", fontWeight: 600 }}>Add other buses</span>
+              </button>
+            </div>
+          </StepBody>
+        )}
+
+        {step === "subway" && activeMode === "nycbus" && subPhase === "lines" && (
+          <StepBody title="Bus Setup" subtitle="Pick a borough, then your route">
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "center", flexShrink: 0, marginBottom: "12px" }}>
+              {BUS_BOROUGHS.map((b) => (
+                <Pill key={b.id} on={busBorough === b.id} label={b.name} onClick={() => { setBusBorough(b.id); setBusFilter(""); }} />
+              ))}
+            </div>
+            {busBorough && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px", flex: 1, minHeight: 0 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", height: "44px", borderRadius: "12px", backgroundColor: "#1c1c1f", border: "2px solid #2d2d31", padding: "0 14px", flexShrink: 0 }}>
+                  <Search className="w-4 h-4" style={{ color: "#888", flexShrink: 0 }} />
+                  <input value={busFilter} onChange={(e) => setBusFilter(e.target.value)} placeholder="Route number or name…" autoComplete="off"
+                    style={{ ...font, flex: 1, background: "transparent", border: "none", color: "#fff", fontSize: "15px", outline: "none" }} />
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px", overflowY: "auto", flex: 1, minHeight: 0 }}>
+                  {busRoutes === null ? <Dim>Loading routes…</Dim> :
+                    busRoutes
+                      .filter((r) => { const q = busFilter.trim().toLowerCase(); return !q || r.shortName.toLowerCase().includes(q) || r.longName.toLowerCase().includes(q); })
+                      .map((r) => (
+                        <button key={r.id} onClick={() => { setBusRoute(r); setBusDirIdx(0); setSubPhase("stations"); }} style={rowStyle(false, 50)}>
+                          <BusBadge name={r.shortName} />
+                          <span style={{ fontSize: "14px", fontWeight: 600, flex: 1, textAlign: "left" }}>{r.longName || r.shortName}</span>
+                        </button>
+                      ))}
+                </div>
+              </div>
+            )}
+          </StepBody>
+        )}
+
+        {step === "subway" && activeMode === "nycbus" && subPhase === "stations" && busRoute && (
+          <StepBody title="Bus Setup" subtitleNode={<><span>Pick your stop for</span><BusBadge name={busRoute.shortName} /></>}>
+            {busDirs === null ? <Dim>Loading stops…</Dim> : (
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px", flex: 1, minHeight: 0 }}>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", flexShrink: 0 }}>
+                  {busDirs.map((d, i) => <Pill key={d.directionId} on={busDirIdx === i} label={`To ${titleCase(d.headsign)}`} onClick={() => setBusDirIdx(i)} />)}
+                </div>
+                <div className="show-scrollbar" style={{ display: "flex", flexDirection: "column", gap: "8px", overflowY: "auto", flex: 1, minHeight: 0 }}>
+                  {(busDirs[busDirIdx]?.stops ?? []).map((st) => {
+                    const pick: BusPick = { routeId: busRoute.id, shortName: busRoute.shortName, stopId: st.id, stopName: st.name, headsign: busDirs[busDirIdx].headsign };
+                    const on = !!busSel[busKey(pick)];
+                    return (
+                      <button key={st.id} onClick={() => busToggle(pick)} style={rowStyle(on, 48)}>
+                        <span style={{ fontSize: "14px", fontWeight: 600, flex: 1, textAlign: "left" }}>{titleCase(st.name)}</span>
+                        {on && <Check className="w-5 h-5" style={{ color: YELLOW, flexShrink: 0 }} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </StepBody>
+        )}
+
         {step === "arrange" && (() => {
           const list = arranged ?? [];
           const spans = new Map(layoutTiles(list.map((t) => ({ id: t.key, growable: t.mode !== "citibike" }))).tiles.map((t) => [t.id, t.span]));
@@ -743,7 +878,8 @@ export default function Setup() {
                   const span = spans.get(t.key);
                   return (
                     <div key={t.key} style={{ ...rowStyle(false, 60), cursor: "default", gap: "10px", padding: "0 6px 0 14px" }}>
-                      {t.mode === "citibike"
+                      {t.mode === "bus" ? <BusBadge name={t.lines[0]} />
+                        : t.mode === "citibike"
                         ? <span style={{ ...font, fontSize: "10px", fontWeight: 700, borderRadius: "6px", padding: "3px 6px", backgroundColor: "#ac2a9e", color: "#fff", flexShrink: 0 }}>Citi Bike</span>
                         : <RouteBadges adapter={(t.mode === "path" ? pathAdapter : subwayAdapter)()} routes={t.lines} />}
                       <div style={{ flex: 1, minWidth: 0 }}>
@@ -791,6 +927,11 @@ export default function Setup() {
     else if (step === "address") setStep("transit");
     else if (step === "transit") enterConfig();
     else if (step === "arrange") finishTiles();
+    else if (step === "subway" && activeMode === "nycbus") {
+      // Bus: suggest=nearby, lines=borough + route (tapping a route advances), stations=direction + stops.
+      if (subPhase === "suggest") { if (addOther) setSubPhase("lines"); else advanceMode(); }
+      else if (subPhase === "stations") advanceMode();
+    }
     else if (step === "subway" && activeMode === "citibike") {
       // Citibike: suggest=nearby, lines=boroughs (tap auto-advances), stations=search.
       if (subPhase === "suggest") { if (addOther) setSubPhase("lines"); else advanceMode(); }
@@ -812,14 +953,24 @@ export default function Setup() {
     if (step === "transit") return modes.length === 0;
     if (step === "arrange") { const n = arranged?.length ?? 0; return n < 2 || n > MAX_TRANSIT_TILES; }
     // Citibike boroughs: pick one (tapping auto-advances), so Next is inert here.
-    if (step === "subway" && activeMode === "citibike") return subPhase === "lines";
+    if (step === "subway" && BESPOKE.includes(activeMode)) return subPhase === "lines";
     if (step === "subway" && subPhase === "lines") return selectedLines.length === 0;
     return false;
   }
 }
 
 // --- small components / helpers ---
-type TileDraft = { key: string; line: string; stop: string; direction: string; mode: "subway" | "path" | "citibike"; title: string; sub: string; lines: string[] };
+// MTA-style bus route badge: white route number on a blue box (Select Bus
+// Service routes in light blue).
+function BusBadge({ name }: { name: string }) {
+  const sbs = /SBS|\+/.test(name);
+  return (
+    <span style={{ ...font, display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: "40px", height: "26px", padding: "0 6px", borderRadius: "5px", backgroundColor: sbs ? "#00ADEF" : "#0039A6", color: "#fff", fontWeight: 700, fontSize: "13px", flexShrink: 0, whiteSpace: "nowrap" }}>
+      {name.replace(/-?SBS|\+/g, "")}
+    </span>
+  );
+}
+type TileDraft = { key: string; line: string; stop: string; direction: string; mode: "subway" | "path" | "citibike" | "bus"; title: string; sub: string; lines: string[] };
 const arrowBtn = (disabled: boolean): React.CSSProperties => ({
   background: "none", border: "none", color: "#fff", opacity: disabled ? 0.25 : 1, padding: "8px 5px", cursor: disabled ? "default" : "pointer", flexShrink: 0,
 });

@@ -15,6 +15,7 @@ export type TrainData = {
   arrivalMinutes: number[];
   arrivalLines: string[];
   alertLines?: string[];
+  isBus?: boolean;
 };
 export type CitibikeData = { ebikes: number; bikes: number; docks: number };
 export type DrivingData = { via: string; minutes: number; interstate?: string | null; delayed?: boolean };
@@ -27,7 +28,7 @@ const vertical = (text: string) => (
 const mins = (m: number | undefined) => (m === undefined || m >= 99 ? "--" : m);
 
 export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) {
-  const { direction, destination, subtitle, arrivalMinutes, arrivalLines, alertLines = [] } = data;
+  const { direction, destination, subtitle, arrivalMinutes, arrivalLines, alertLines = [], isBus } = data;
   const lineAt = (i: number) => arrivalLines[i] ?? arrivalLines[0] ?? "";
   const alert = (i: number) => alertLines.includes(lineAt(i));
   const box = { position: "relative" as const, width: spanWidth(span), height: CARD_H };
@@ -37,12 +38,12 @@ export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) 
       <div style={box}>
         <div style={card(0, 246)} />
         {vertical(direction)}
-        <Bullet line={lineAt(0)} x={29} y={23} size={32} alert={alert(0)} />
+        <Bullet line={lineAt(0)} x={29} y={23} size={32} alert={alert(0)} bus={isBus} />
         <Text x={66} y={16} size={20} bold maxWidth={98}>{destination}</Text>
         <Text x={66} y={45} size={15} maxWidth={98}>{subtitle}</Text>
         {[0, 1, 2].map((i) => arrivalMinutes[i] !== undefined && (
           <div key={i}>
-            <Bullet line={lineAt(i)} x={169} y={5 + i * 24} size={18} alert={alert(i)} />
+            <Bullet line={lineAt(i)} x={169} y={5 + i * 24} size={18} alert={alert(i)} bus={isBus} />
             <Text x={192} y={3 + i * 24} size={20} bold maxWidth={26}>{mins(arrivalMinutes[i])}</Text>
             <Text x={220} y={12 + i * 24} size={10}>Min</Text>
           </div>
@@ -59,7 +60,7 @@ export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) 
     <div style={box}>
       <div style={card(0, mainW)} />
       {vertical(direction)}
-      <Bullet line={lineAt(0)} x={wide ? 31 : 30} y={12} size={wide ? 53 : 54} alert={alert(0)} />
+      <Bullet line={lineAt(0)} x={wide ? 31 : 30} y={12} size={wide ? 53 : 54} alert={alert(0)} bus={isBus} />
       <Text x={textX} y={15} size={20} bold maxWidth={wide ? 290 : 105}>{destination}</Text>
       <Text x={textX} y={44} size={15} maxWidth={wide ? 290 : 105}>{subtitle}</Text>
       <Text x={time} y={9} size={32} bold center>{mins(arrivalMinutes[0])}</Text>
@@ -69,7 +70,7 @@ export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) 
         return (
           <div key={i}>
             <div style={card(x, 118)} />
-            <Bullet line={lineAt(i)} x={x + 12} y={20} size={39} alert={alert(i)} />
+            <Bullet line={lineAt(i)} x={x + 12} y={20} size={39} alert={alert(i)} bus={isBus} />
             <Text x={x + 82} y={9} size={32} bold center>{mins(arrivalMinutes[i])}</Text>
             <Text x={x + 82} y={51} size={14} center>Min</Text>
           </div>
