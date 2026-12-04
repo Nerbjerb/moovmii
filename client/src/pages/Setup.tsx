@@ -93,7 +93,6 @@ const cbDist = (aLat: number, aLon: number, bLat: number, bLon: number) => {
   const dLat = aLat - bLat, dLon = aLon - bLon;
   return dLat * dLat + dLon * dLon; // squared euclidean — fine for nearest-sort
 };
-const CB_MAX = 3; // stations per Citibike row
 
 type RouteMeta = { id: string; label: string; color: string; icon?: string };
 // A mode adapter lets the shared config screens render different transit modes.
@@ -164,7 +163,7 @@ export default function Setup() {
   const [removedKeys, setRemovedKeys] = useState<string[]>([]);
   const [addOther, setAddOther] = useState(false); // "Add other platforms" selected → Next goes to the lines picker
 
-  // Citibike (station-only, up to CB_MAX stations → one dock row)
+  // Citibike: each picked dock becomes its own tile (the 11-item limit applies on the arrange screen)
   const [cbStations, setCbStations] = useState<CitibikeStation[]>([]);
   const [cbSlots, setCbSlots] = useState<CitibikeSlot[]>([]);
   const [cbBorough, setCbBorough] = useState<string | null>(null);
@@ -247,10 +246,8 @@ export default function Setup() {
   const cbToggle = (st: CitibikeStation) =>
     setCbSlots((prev) => {
       if (prev.some((s) => s.id === st.station_id)) return prev.filter((s) => s.id !== st.station_id);
-      if (prev.length >= CB_MAX) return prev; // locked at CB_MAX
       return [...prev, { id: st.station_id, name: st.name }];
     });
-  const cbRemove = (id: string) => setCbSlots((prev) => prev.filter((s) => s.id !== id));
 
   useEffect(() => {
     apiFetch(`/api/devices/${deviceUuid}/config`)
@@ -726,15 +723,13 @@ export default function Setup() {
         {step === "subway" && activeMode === "citibike" && subPhase === "suggest" && (
           <StepBody title="Citibike Setup" subtitle="Nearby docks based on your location">
             <div style={{ display: "flex", flexDirection: "column", gap: "9px", overflowY: "auto" }}>
-              <SelectedDocks slots={cbSlots} onRemove={cbRemove} />
               {!coords ? <Dim>Use “Add additional docks” to pick by borough.</Dim> :
                cbNearby.length === 0 ? <Dim>Finding nearby docks…</Dim> :
                cbNearby.map((st) => {
                  const chosen = cbHas(st.station_id);
-                 const atCap = cbSlots.length >= CB_MAX && !chosen;
                  return (
-                   <button key={st.station_id} disabled={atCap} onClick={atCap ? undefined : () => cbToggle(st)}
-                     style={{ ...rowStyle(chosen, 54), opacity: atCap ? 0.3 : 1 }}>
+                   <button key={st.station_id} onClick={() => cbToggle(st)}
+                     style={rowStyle(chosen, 54)}>
                      <span style={{ fontSize: "15px", fontWeight: 600, flex: 1, textAlign: "left" }}>{st.name}</span>
                      {chosen && <Check className="w-5 h-5" style={{ color: YELLOW, flexShrink: 0 }} />}
                    </button>
@@ -750,7 +745,6 @@ export default function Setup() {
         {step === "subway" && activeMode === "citibike" && subPhase === "lines" && (
           <StepBody title="Citibike Setup" subtitle="Which borough are the docks in?">
             <div style={{ display: "flex", flexDirection: "column", gap: "9px", overflowY: "auto" }}>
-              <SelectedDocks slots={cbSlots} onRemove={cbRemove} />
               {CB_BOROUGHS.map((b) => (
                 <button key={b.id} onClick={() => { setCbBorough(b.id); setCbSearch(""); setSubPhase("stations"); }} style={rowStyle(false, 52)}>
                   <span style={{ fontSize: "15px", fontWeight: 600, flex: 1, textAlign: "left" }}>{b.name}</span>
@@ -763,7 +757,6 @@ export default function Setup() {
         {step === "subway" && activeMode === "citibike" && subPhase === "stations" && (
           <StepBody title="Citibike Setup" subtitle={`Search docks in ${CB_BOROUGHS.find((b) => b.id === cbBorough)?.name ?? ""}`}>
             <div style={{ display: "flex", flexDirection: "column", gap: "9px", flex: 1, minHeight: 0 }}>
-              <SelectedDocks slots={cbSlots} onRemove={cbRemove} />
               <div style={{ display: "flex", alignItems: "center", gap: "10px", height: "48px", borderRadius: "12px", backgroundColor: "#1c1c1f", border: "2px solid #2d2d31", padding: "0 14px", flexShrink: 0 }}>
                 <Search className="w-4 h-4" style={{ color: "#888", flexShrink: 0 }} />
                 <input value={cbSearch} onChange={(e) => setCbSearch(e.target.value)} placeholder="Search dock name…" autoComplete="off"
@@ -773,10 +766,9 @@ export default function Setup() {
                 {cbResults.length === 0 ? <Dim>No docks found.</Dim> :
                  cbResults.map((st) => {
                    const chosen = cbHas(st.station_id);
-                   const atCap = cbSlots.length >= CB_MAX && !chosen;
-                   return (
-                     <button key={st.station_id} disabled={atCap} onClick={atCap ? undefined : () => cbToggle(st)}
-                       style={{ ...rowStyle(chosen, 50), opacity: atCap ? 0.3 : 1 }}>
+                     return (
+                     <button key={st.station_id} onClick={() => cbToggle(st)}
+                       style={rowStyle(chosen, 50)}>
                        <span style={{ fontSize: "14px", fontWeight: 600, flex: 1, textAlign: "left" }}>{st.name}</span>
                        {chosen && <Check className="w-5 h-5" style={{ color: YELLOW, flexShrink: 0 }} />}
                      </button>
@@ -1035,21 +1027,6 @@ function StepBody({ title, subtitle, subtitleNode, children }: { title: string; 
 }
 function NextButton({ label, onClick, disabled }: { label: string; onClick: () => void; disabled?: boolean }) {
   return <button onClick={onClick} disabled={disabled} style={{ ...font, height: "48px", padding: "0 30px", borderRadius: "12px", backgroundColor: disabled ? "#2d2d31" : YELLOW, color: disabled ? "#777" : "#000", border: "none", cursor: disabled ? "default" : "pointer", fontSize: "16px", fontWeight: 700 }}>{label}</button>;
-}
-// Chosen Citibike docks summary with remove (×).
-function SelectedDocks({ slots, onRemove }: { slots: CitibikeSlot[]; onRemove: (id: string) => void }) {
-  if (!slots.length) return null;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "6px", flexShrink: 0, paddingBottom: "4px" }}>
-      <div style={{ ...font, fontSize: "12px", color: "#9a9a9a" }}>Selected docks ({slots.length}/{CB_MAX})</div>
-      {slots.map((s) => (
-        <div key={s.id} style={{ display: "flex", alignItems: "center", gap: "8px", backgroundColor: "#141416", border: "1px solid #2d2d31", borderRadius: "10px", padding: "8px 12px" }}>
-          <span style={{ ...font, fontSize: "13px", fontWeight: 600, color: "#fff", flex: 1, textAlign: "left", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{s.name}</span>
-          <button onClick={() => onRemove(s.id)} style={{ ...font, background: "none", border: "none", color: "#ff8080", cursor: "pointer", fontSize: "18px", lineHeight: 1, padding: "0 4px", flexShrink: 0 }}>×</button>
-        </div>
-      ))}
-    </div>
-  );
 }
 function Dim({ children }: { children: React.ReactNode }) {
   return <div style={{ ...font, color: "#777", fontSize: "14px", padding: "20px 0", textAlign: "center" }}>{children}</div>;
