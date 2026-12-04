@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueries } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { usePressScroll } from "@/hooks/use-press-scroll";
 import { Settings, Star } from "lucide-react";
@@ -21,6 +21,8 @@ import { savePreference, toggleFavorite as toggleStoredFavorite } from "@/lib/lo
 import { getCitibikeShowParking } from "@/pages/CitibikePreferences";
 import { getScreenDimSettings, isDimActive } from "@/lib/screenDim";
 import { FERRY_LINE_MAP, getFerryRoutesForStop } from "@/lib/ferryConfig";
+import type { KioskTile } from "@/lib/localStorageDB";
+import TileScreen, { type TileScreenItem } from "@/components/tiles/TileScreen";
 
 function EditOverlay({ label, borderRadius = "12px", style }: { label: string; borderRadius?: string; style?: React.CSSProperties }) {
   return (
@@ -135,6 +137,7 @@ export default function Kiosk() {
       const changed = await syncDeviceConfig();
       if (changed && alive) {
         queryClient.invalidateQueries({ queryKey: ['/api/preferences', deviceId] });
+        queryClient.invalidateQueries({ queryKey: ['/api/tiles', deviceId] });
         queryClient.invalidateQueries({ queryKey: ['/api/favorites', deviceId] });
         queryClient.invalidateQueries({ queryKey: ['/api/weather'] });
         queryClient.invalidateQueries({ queryKey: ['/api/settings', deviceId] });
@@ -150,6 +153,14 @@ export default function Kiosk() {
     queryKey: ['/api/preferences', deviceId],
   });
 
+  // Tile display: a device whose setup saved a tile list shows the 4x3 tile
+  // grid instead of rows. Devices without one keep the row screen.
+  const { data: tilesData } = useQuery<KioskTile[]>({
+    queryKey: ['/api/tiles', deviceId],
+  });
+  const tileList = tilesData ?? [];
+  const tileMode = tileList.length > 0;
+
   // Empty-state routing: a device with no configured rows shouldn't show the old
   // Broadway N/W default. First try pulling config from the server (a paired
   // device may have config we haven't synced yet); if that brings rows we render
@@ -157,8 +168,8 @@ export default function Kiosk() {
   // a neutral splash while we decide. Configured devices skip all this.
   const [emptyScreen, setEmptyScreen] = useState<"none" | "checking" | "pair">("checking");
   useEffect(() => {
-    if (preferences === undefined) { setEmptyScreen("checking"); return; }
-    if (preferences.length > 0) { setEmptyScreen("none"); return; }
+    if (preferences === undefined || tilesData === undefined) { setEmptyScreen("checking"); return; }
+    if (preferences.length > 0 || tilesData.length > 0) { setEmptyScreen("none"); return; }
     let alive = true;
     setEmptyScreen("checking");
     (async () => {
@@ -167,6 +178,7 @@ export default function Kiosk() {
       if (changed) {
         // sync pulled new config -> refetch; this effect re-runs with the new rows
         queryClient.invalidateQueries({ queryKey: ['/api/preferences', deviceId] });
+        queryClient.invalidateQueries({ queryKey: ['/api/tiles', deviceId] });
         queryClient.invalidateQueries({ queryKey: ['/api/favorites', deviceId] });
         queryClient.invalidateQueries({ queryKey: ['/api/weather'] });
         queryClient.invalidateQueries({ queryKey: ['/api/settings', deviceId] });
@@ -175,7 +187,7 @@ export default function Kiosk() {
       setEmptyScreen("pair"); // genuinely no config -> pairing screen
     })();
     return () => { alive = false; };
-  }, [preferences]);
+  }, [preferences, tilesData]);
   useEffect(() => { if (emptyScreen === "pair") setLocation("/pair-device"); }, [emptyScreen, setLocation]);
 
   // Fetch favorites pool (saved row configs) — used for the star boxes and swipe
@@ -386,7 +398,7 @@ export default function Kiosk() {
   };
 
   // Fetch citibike station data when any row is configured as citibike
-  const hasCitibikeRow = rowPrefs.some(p => p?.line === 'CITIBIKE');
+  const hasCitibikeRow = rowPrefs.some(p => p?.line === 'CITIBIKE') || tileList.some(t => t.line === 'CITIBIKE');
   const { data: citibikeStations = [] } = useQuery<CitibikeStation[]>({
     queryKey: ['/api/citibike/stations'],
     refetchInterval: 30 * 1000,
@@ -469,6 +481,7 @@ export default function Kiosk() {
     description: string;
     rainToday: boolean;
     snowToday: boolean;
+    precipBadge?: { kind: string; phase: string; text: string } | null;
   }>({
     queryKey: ['/api/weather'],
     // Paired devices identify themselves so weather matches their setup location.
@@ -574,6 +587,33 @@ export default function Kiosk() {
     queryFn: makeArrivalQueryFn(row4QueryKey),
     refetchInterval: 30 * 1000,
     enabled: transportRows >= 4 && !isNonFetchableRow(row4Pref?.line),
+  });
+
+  // --- Tile display data: one arrivals query per train tile, one route query
+  // per driving tile (same sources and refresh rates as the row screen).
+  const trainTiles = tileList.filter((t) => !isNonFetchableRow(t.line));
+  const tileArrivals = useQueries({
+    queries: trainTiles.map((t, i) => {
+      const key = getArrivalsQueryKey(t as unknown as KioskPreference, i + 1);
+      return { queryKey: key, queryFn: makeArrivalQueryFn(key), refetchInterval: 30 * 1000 };
+    }),
+  });
+  const parseJson = (s: string): any => { try { return JSON.parse(s); } catch { return null; } };
+  const drivingTiles = tileList.filter((t) => t.line === 'DRIVING');
+  const tileRoutes = useQueries({
+    queries: drivingTiles.map((t) => {
+      const slot = parseJson(t.stop) ?? {};
+      return {
+        queryKey: ['/api/driving/route', slot.origin, slot.destination],
+        queryFn: async () => {
+          const res = await fetch(`/api/driving/route?origin=${encodeURIComponent(slot.origin ?? '')}&destination=${encodeURIComponent(slot.destination ?? '')}`);
+          if (!res.ok) throw new Error('Route fetch failed');
+          return res.json();
+        },
+        refetchInterval: 5 * 60 * 1000,
+        enabled: !!slot.origin && !!slot.destination,
+      };
+    }),
   });
 
   // Check if any line in the same-color group has an alert
@@ -682,6 +722,56 @@ export default function Kiosk() {
     }
   };
 
+  // Direction wording per mode (same rules as TrackCard).
+  const tileDirection = (line: string, direction: string) => {
+    if (line.startsWith('PATH-')) return direction === 'Uptown' || direction === 'To NY' ? 'To NY' : 'To NJ';
+    if (line.startsWith('LIRR') || line.startsWith('NJT-')) return direction === 'Uptown' ? 'Inbound' : direction === 'Downtown' ? 'Outbound' : direction;
+    if (line.startsWith('MNR') || ['7', 'L', 'J', 'Z'].includes(line)) return direction === 'Uptown' ? 'Outbound' : direction === 'Downtown' ? 'Inbound' : direction;
+    return direction;
+  };
+  const tileItems: TileScreenItem[] = tileList.map((t) => {
+    const id = `${t.position}`;
+    if (t.line === 'CITIBIKE') {
+      const v = parseJson(t.stop) ?? {};
+      const dockId = v.id ?? v.slots?.find((x: any) => x?.id)?.id;
+      const st = citibikeStations.find((s) => s.station_id === dockId);
+      const ebikes = st?.ebikes_available ?? 0;
+      return {
+        id, kind: 'citibike', label: v.name ?? v.slots?.find((x: any) => x?.id)?.name ?? 'Citi Bike',
+        data: { ebikes, bikes: Math.max(0, (st?.bikes_available ?? 0) - ebikes), docks: st?.docks_available ?? 0 },
+      };
+    }
+    if (t.line === 'DRIVING') {
+      const slot = parseJson(t.stop) ?? {};
+      const route: any = tileRoutes[drivingTiles.indexOf(t)]?.data;
+      const label = slot.originName && slot.destName ? `${slot.originName} to ${slot.destName}` : route ? `${route.originCity} to ${route.destCity}` : 'Driving';
+      return {
+        id, kind: 'driving', label,
+        data: {
+          via: route?.mainRoute ?? '…',
+          minutes: route ? Math.round(route.durationTrafficSeconds / 60) : 0,
+          interstate: route?.isInterstate ? route.interstateNumber : null,
+          delayed: !!route?.hasTrafficDelay,
+        },
+      };
+    }
+    const pref = t as unknown as KioskPreference;
+    const raw = tileArrivals[trainTiles.indexOf(t)]?.data as SubwayArrival | undefined;
+    const track = padArrivals(applyCommuteFilter(raw || fallback(pref, t.line)));
+    const lines = track.arrivalLines.length ? track.arrivalLines : [t.line];
+    return {
+      id, kind: 'train', label: getStationLabel(pref, track) ?? t.stop,
+      data: {
+        direction: track.isBus ? 'Bus' : tileDirection(t.line, track.direction === 'Loading' ? t.direction : track.direction),
+        destination: track.destination.split('-')[0].trim(),
+        subtitle: track.subtitle,
+        arrivalMinutes: track.arrivalMinutes,
+        arrivalLines: lines,
+        alertLines: Array.from(new Set([t.line, ...lines])).filter((l) => hasAlertForLine(l)),
+      },
+    };
+  });
+
   // Empty state (replaces the old Broadway N/W default): neutral splash while
   // deciding / redirecting to the pairing screen.
   if (emptyScreen === "checking" || emptyScreen === "pair") {
@@ -692,6 +782,29 @@ export default function Kiosk() {
             <img src={moovmiiLogoV2} alt="moovmii" style={{ height: 42 }} />
           </main>
         </div>
+      </div>
+    );
+  }
+
+  if (tileMode) {
+    return (
+      <div className="min-h-screen bg-black flex flex-col items-center justify-center p-8 fullscreen-wrapper">
+        <div className="relative fullscreen-container" style={{ transform: `scale(${kioskScale})`, transformOrigin: 'center center' }}>
+          <main className="relative" style={{ width: '800px', height: '480px' }} data-testid="kiosk-tiles">
+            <TileScreen
+              items={tileItems}
+              clock24={settings?.clockFormat === '24hr'}
+              weather={{ icon: displayWeather.icon, temperature: displayWeather.temperature, description: displayWeather.description, badge: weatherData?.precipBadge?.text ?? null }}
+            />
+            {/* Settings: tap-to-edit for tiles comes later; for now open the settings menu */}
+            <button onClick={() => setLocation('/settings-menu')} className="absolute cursor-pointer" style={{ right: 0, bottom: 0, padding: 6, opacity: 0.5 }} data-testid="button-settings">
+              <Settings className="w-5 h-5 text-white" />
+            </button>
+          </main>
+        </div>
+        {isDimmed && (
+          <div onPointerDown={(e) => { e.stopPropagation(); wakeScreen(); }} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.75)", zIndex: 300 }} />
+        )}
       </div>
     );
   }

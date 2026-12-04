@@ -54,7 +54,7 @@ export function AlertMark({ size, x, y }: { size: number; x?: number; y?: number
 export function Bullet({ line, x, y, size, alert }: { line: string; x: number; y: number; size: number; alert?: boolean }) {
   const icon = lineIcons[line];
   const box: CSSProperties = { position: "absolute", left: x, top: y, width: size, height: size };
-  const code = line.replace(/^(PATH|FERRY)-/, "").slice(0, 3);
+  const code = (line.split("_").pop() ?? line).replace(/^(PATH|FERRY|NJT|NJB|LIRR|MNR)-/, "").slice(0, 3);
   return (
     <div style={box}>
       {icon ? (

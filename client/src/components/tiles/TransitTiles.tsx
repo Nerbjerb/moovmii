@@ -24,7 +24,7 @@ const vertical = (text: string) => (
     {text}
   </div>
 );
-const mins = (m: number | undefined) => (m === undefined ? "--" : m);
+const mins = (m: number | undefined) => (m === undefined || m >= 99 ? "--" : m);
 
 export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) {
   const { direction, destination, subtitle, arrivalMinutes, arrivalLines, alertLines = [] } = data;
@@ -43,7 +43,7 @@ export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) 
         {[0, 1, 2].map((i) => arrivalMinutes[i] !== undefined && (
           <div key={i}>
             <Bullet line={lineAt(i)} x={169} y={5 + i * 24} size={18} alert={alert(i)} />
-            <Text x={192} y={3 + i * 24} size={20} bold maxWidth={26}>{arrivalMinutes[i]}</Text>
+            <Text x={192} y={3 + i * 24} size={20} bold maxWidth={26}>{mins(arrivalMinutes[i])}</Text>
             <Text x={220} y={12 + i * 24} size={10}>Min</Text>
           </div>
         ))}
