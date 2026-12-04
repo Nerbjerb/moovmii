@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "wouter";
-import { Home, Briefcase, ShoppingBag, UtensilsCrossed, MoreHorizontal, Car, Search, Check, Plus, Minus } from "lucide-react";
+import { Home, Briefcase, ShoppingBag, UtensilsCrossed, MoreHorizontal, Car, Search, Check, Plus, Minus, ChevronUp, ChevronDown, X } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { LINE_ICONS, SUBWAY_LINE_ORDER } from "@/lib/lineIcons";
 import { getNearestSubwayPlatforms, getLineStations, getLinesAtStop, getStopDirections, type SuggestedPlatform } from "@/lib/subwaySuggest";
 import { getNearestPathPlatforms, getPathRouteStations, getPathRoutesAtStop, getPathStopDirections, pathDirLabel } from "@/lib/pathSuggest";
-import { lineToColor, pathRouteOrder, pathRouteShort, pathRouteColors } from "@shared/stopMetadata";
+import { lineToColor, pathRouteOrder, pathRouteShort, pathRouteColors, getSameColorLines } from "@shared/stopMetadata";
+import { layoutTiles, MAX_TRANSIT_TILES } from "@shared/tileLayout";
 import type { CitibikeStation, CitibikeSlot } from "@/components/CitibikeDockRow";
 import { searchDocks } from "@/lib/citibikeSearch";
 import moovmiiLogo from "@assets/moovmii logo v2 (White).png";
@@ -53,7 +54,7 @@ const MODE_SHORT: Record<string, string> = {
   njtbus: "NJT Bus", nywaterway: "NY Waterway", driving: "Driving",
 };
 
-type Step = "location" | "address" | "transit" | "subway" | "done";
+type Step = "location" | "address" | "transit" | "subway" | "arrange" | "done";
 type SubPhase = "suggest" | "lines" | "stations";
 type StopCfg = { name: string; dirs: string[]; lines: string[] };
 
@@ -147,6 +148,9 @@ export default function Setup() {
   const [expanded, setExpanded] = useState<string | null>(null); // stopId
   const [cfg, setCfg] = useState<Record<string, StopCfg>>({}); // stopId -> selection (manual picker)
   const [suggestSel, setSuggestSel] = useState<Record<string, SuggestedPlatform>>({}); // suggestor: cardKey -> card
+  // Arrange step: the ordered tile list being built, and items the user removed.
+  const [arranged, setArranged] = useState<TileDraft[] | null>(null);
+  const [removedKeys, setRemovedKeys] = useState<string[]>([]);
   const [addOther, setAddOther] = useState(false); // "Add other platforms" selected → Next goes to the lines picker
 
   // Citibike (station-only, up to CB_MAX stations → one dock row)
@@ -307,7 +311,7 @@ export default function Setup() {
     }
     await saveOnboarding({ locationType, otherLabel: locationType === "Other" ? otherLabel : null, address: address || null, lat: c?.lat ?? null, lon: c?.lon ?? null, modes });
     const seq = MODES.filter((m) => modes.includes(m.id) && CONFIG_MODES.includes(m.id)).map((m) => m.id);
-    if (seq.length === 0) { finish(); return; }
+    if (seq.length === 0) { goArrange(); return; }
     setModeStep(0);
     startMode(c);
   };
@@ -317,7 +321,7 @@ export default function Setup() {
       setModeStep(modeStep + 1);
       startMode(coords);
     } else {
-      finish();
+      goArrange();
     }
   };
 
@@ -342,21 +346,63 @@ export default function Setup() {
     return favs;
   };
 
-  const finish = async () => {
-    const favorites = buildFavorites();
-    const preferences: { row: number; line: string; stop: string; direction: string }[] = [];
-    let row = 1;
-    for (const f of favorites.slice(0, 2)) preferences.push({ row: row++, ...f });
-    // Citibike is a single row holding up to CB_MAX station slots (JSON-encoded).
-    if (cbSlots.length) {
-      const slots = [cbSlots[0] ?? null, cbSlots[1] ?? null, cbSlots[2] ?? null];
-      preferences.push({ row: row++, line: "CITIBIKE", stop: JSON.stringify({ slots }), direction: "citibike" });
+  // One tile per station + direction + color group (the kiosk shows every
+  // same-color line serving that platform), one per PATH route, one per dock.
+  const buildTileDrafts = (): TileDraft[] => {
+    const out: TileDraft[] = [];
+    const byKey = new Map<string, TileDraft>();
+    for (const f of buildFavorites()) {
+      const isPath = f.line.startsWith("PATH-");
+      const group = isPath ? f.line : getSameColorLines(f.line).slice().sort().join(",");
+      const key = `${f.stop}|${f.direction}|${group}`;
+      const existing = byKey.get(key);
+      if (existing) { if (!existing.lines.includes(f.line)) existing.lines.push(f.line); continue; }
+      const d: TileDraft = {
+        key, line: f.line, stop: f.stop, direction: f.direction, mode: isPath ? "path" : "subway",
+        title: f.stop, sub: isPath ? pathDirLabel(f.direction as "Uptown" | "Downtown") : dirLabel(f.direction, f.line), lines: [f.line],
+      };
+      byKey.set(key, d);
+      out.push(d);
     }
+    for (const dock of cbSlots) {
+      out.push({ key: `cb|${dock.id}`, line: "CITIBIKE", stop: JSON.stringify({ id: dock.id, name: dock.name }), direction: "citibike", mode: "citibike", title: dock.name, sub: "Citi Bike dock", lines: [] });
+    }
+    return out.filter((d) => !removedKeys.includes(d.key));
+  };
+  // Open the arrange step, keeping the order from a previous visit for items
+  // that are still selected and adding new ones at the end.
+  const goArrange = () => {
+    const fresh = buildTileDrafts();
+    setArranged((prev) => {
+      if (!prev) return fresh;
+      const kept = prev.map((p) => fresh.find((f) => f.key === p.key)).filter(Boolean) as TileDraft[];
+      return [...kept, ...fresh.filter((f) => !prev.some((p) => p.key === f.key))];
+    });
+    setStep("arrange");
+  };
+  const moveTile = (i: number, d: -1 | 1) =>
+    setArranged((list) => {
+      if (!list) return list;
+      const j = i + d;
+      if (j < 0 || j >= list.length) return list;
+      const next = [...list];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+  const removeTile = (key: string) => {
+    setRemovedKeys((r) => [...r, key]);
+    setArranged((list) => list?.filter((t) => t.key !== key) ?? list);
+  };
+
+  // Save the tile list. This is what switches the device to the tile display;
+  // its old rows are cleared.
+  const finishTiles = async () => {
+    const tiles = (arranged ?? []).map(({ line, stop, direction }) => ({ line, stop, direction }));
     setSaving(true);
     try {
       await apiFetch(`/api/devices/${deviceUuid}/config`, {
         method: "PUT",
-        body: JSON.stringify({ favorites, preferences, onboarding: { completedAt: new Date().toISOString() } }),
+        body: JSON.stringify({ favorites: buildFavorites(), preferences: [], tiles, onboarding: { completedAt: new Date().toISOString() } }),
       });
     } finally { setSaving(false); setStep("done"); }
   };
@@ -684,6 +730,37 @@ export default function Setup() {
           </StepBody>
         )}
 
+        {step === "arrange" && (() => {
+          const list = arranged ?? [];
+          const spans = new Map(layoutTiles(list.map((t) => ({ id: t.key, growable: t.mode !== "citibike" }))).tiles.map((t) => [t.id, t.span]));
+          const over = list.length - MAX_TRANSIT_TILES;
+          return (
+            <StepBody title="Arrange your display" subtitle={`Items at the top get the biggest tiles. ${list.length} of ${MAX_TRANSIT_TILES}`}>
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px", overflowY: "auto" }}>
+                {list.length < 2 && <Dim>Pick at least 2 items. Go back to add more.</Dim>}
+                {over > 0 && <Dim>{`Remove ${over} to fit the screen.`}</Dim>}
+                {list.map((t, i) => {
+                  const span = spans.get(t.key);
+                  return (
+                    <div key={t.key} style={{ ...rowStyle(false, 60), cursor: "default", gap: "10px", padding: "0 6px 0 14px" }}>
+                      {t.mode === "citibike"
+                        ? <span style={{ ...font, fontSize: "10px", fontWeight: 700, borderRadius: "6px", padding: "3px 6px", backgroundColor: "#ac2a9e", color: "#fff", flexShrink: 0 }}>Citi Bike</span>
+                        : <RouteBadges adapter={(t.mode === "path" ? pathAdapter : subwayAdapter)()} routes={t.lines} />}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: "15px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.title}</div>
+                        <div style={{ fontSize: "12px", color: "#999" }}>{t.sub}{span ? ` · ${span} tile${span > 1 ? "s" : ""}` : " · won't fit"}</div>
+                      </div>
+                      <button aria-label="Move up" disabled={i === 0} onClick={() => moveTile(i, -1)} style={arrowBtn(i === 0)}><ChevronUp className="w-5 h-5" /></button>
+                      <button aria-label="Move down" disabled={i === list.length - 1} onClick={() => moveTile(i, 1)} style={arrowBtn(i === list.length - 1)}><ChevronDown className="w-5 h-5" /></button>
+                      <button aria-label="Remove" onClick={() => removeTile(t.key)} style={arrowBtn(false)}><X className="w-5 h-5" /></button>
+                    </div>
+                  );
+                })}
+              </div>
+            </StepBody>
+          );
+        })()}
+
         {step === "done" && (
           <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center", textAlign: "center" }}>
             <div style={{ fontSize: "48px" }}>✅</div>
@@ -713,6 +790,7 @@ export default function Setup() {
     if (step === "location") setStep("address");
     else if (step === "address") setStep("transit");
     else if (step === "transit") enterConfig();
+    else if (step === "arrange") finishTiles();
     else if (step === "subway" && activeMode === "citibike") {
       // Citibike: suggest=nearby, lines=boroughs (tap auto-advances), stations=search.
       if (subPhase === "suggest") { if (addOther) setSubPhase("lines"); else advanceMode(); }
@@ -725,17 +803,14 @@ export default function Setup() {
     }
   }
   function nextLabel() {
-    if (step !== "subway") return "Next";
-    const isLastMode = modeStep >= activeModes.length - 1;
-    const endsMode = activeMode === "citibike"
-      ? ((subPhase === "suggest" && !addOther) || subPhase === "stations")
-      : ((subPhase === "suggest" && !addOther) || (subPhase === "stations" && lineStep >= selectedLines.length - 1));
-    return endsMode && isLastMode ? "Finish" : "Next";
+    // The last mode leads to the arrange step, which is the one that finishes.
+    return step === "arrange" ? "Finish" : "Next";
   }
   function nextDisabled() {
     if (saving) return true;
     if (step === "location") return !locationType;
     if (step === "transit") return modes.length === 0;
+    if (step === "arrange") { const n = arranged?.length ?? 0; return n < 2 || n > MAX_TRANSIT_TILES; }
     // Citibike boroughs: pick one (tapping auto-advances), so Next is inert here.
     if (step === "subway" && activeMode === "citibike") return subPhase === "lines";
     if (step === "subway" && subPhase === "lines") return selectedLines.length === 0;
@@ -744,6 +819,10 @@ export default function Setup() {
 }
 
 // --- small components / helpers ---
+type TileDraft = { key: string; line: string; stop: string; direction: string; mode: "subway" | "path" | "citibike"; title: string; sub: string; lines: string[] };
+const arrowBtn = (disabled: boolean): React.CSSProperties => ({
+  background: "none", border: "none", color: "#fff", opacity: disabled ? 0.25 : 1, padding: "8px 5px", cursor: disabled ? "default" : "pointer", flexShrink: 0,
+});
 function rowStyle(selected: boolean, h = 54): React.CSSProperties {
   return { ...font, width: "100%", minHeight: `${h}px`, borderRadius: "14px", backgroundColor: selected ? "#2a2a2e" : "#1c1c1f", border: `2px solid ${selected ? YELLOW : "transparent"}`, display: "flex", alignItems: "center", gap: "14px", padding: "0 16px", cursor: "pointer", color: "#fff" };
 }
