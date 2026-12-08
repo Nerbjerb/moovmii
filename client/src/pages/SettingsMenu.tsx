@@ -6,10 +6,33 @@ import { queryClient } from "@/lib/queryClient";
 import moovmiiLogoV2 from "@assets/moovmii logo v2 (White).png";
 import { getDeviceId } from "@/lib/deviceId";
 import { saveSettings } from "@/lib/localStorageDB";
-import { getScreenDimSettings, saveScreenDimSettings, formatTime12, TIME_OPTIONS, type ScreenDimSettings } from "@/lib/screenDim";
+import { getScreenDimSettings, saveScreenDimSettings, currentBrightness, formatTime12, TIME_OPTIONS, type ScreenDimSettings } from "@/lib/screenDim";
+import { hasDeviceControls, setDeviceBrightness, openDeviceWifi } from "@/lib/shell";
 import type { KioskSettings } from "@shared/schema";
 
 const font = { fontFamily: "Helvetica, Arial, sans-serif" };
+
+// Brightness slider. While dragging, the screen previews the level being set;
+// on release it returns to whatever the schedule says right now.
+function BrightnessSlider({ label, value, min, onChange, onRelease, testId }: {
+  label: string; value: number; min: number; onChange: (v: number) => void; onRelease: () => void; testId: string;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between" style={{ padding: "0 4px" }}>
+        <span style={{ ...font, fontSize: "15px", fontWeight: 600, color: "#ffffff" }}>{label}</span>
+        <span style={{ ...font, fontSize: "14px", fontWeight: 600, color: "#888" }}>{Math.round(value * 100)}%</span>
+      </div>
+      <input
+        type="range" min={min} max={1} step={0.01} value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        onPointerUp={onRelease} onTouchEnd={onRelease} onKeyUp={onRelease}
+        style={{ width: "100%", height: "32px", accentColor: "#ffffff", touchAction: "none", cursor: "pointer" }}
+        data-testid={testId}
+      />
+    </div>
+  );
+}
 
 type View = "home" | "general" | "display" | "transportation";
 
@@ -67,7 +90,15 @@ export default function SettingsMenu() {
     const next = { ...dimSettings, ...patch };
     setDimSettings(next);
     saveScreenDimSettings(next);
+    // Schedule changes take effect right away (e.g. switching dimming off at night)
+    if (!("brightness" in patch) && !("nightBrightness" in patch)) setDeviceBrightness(currentBrightness(next));
   };
+  const deviceControls = hasDeviceControls();
+  const previewBrightness = (key: "brightness" | "nightBrightness", v: number) => {
+    updateDimSettings({ [key]: v });
+    setDeviceBrightness(v);
+  };
+  const restoreBrightness = () => setDeviceBrightness(currentBrightness(getScreenDimSettings()));
 
   const { data: settings } = useQuery<KioskSettings>({
     queryKey: ["/api/settings", deviceId],
@@ -178,14 +209,17 @@ export default function SettingsMenu() {
                 <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: "#ffffff" }}>Display & Brightness</span>
               </div>
 
-              {/* WiFi */}
-              <div style={boxStyle} className="hover:opacity-80" onClick={() => setLocation("/wifi")}>
-                <Wifi className="w-8 h-8 text-white" />
-                <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: "#ffffff" }}>WiFi</span>
-              </div>
+              {/* WiFi: opens the tablet app's own WiFi screen. Hidden where the app
+                  can't do that (browsers, older app versions). */}
+              {deviceControls && (
+                <div style={boxStyle} className="hover:opacity-80" onClick={openDeviceWifi} data-testid="button-wifi">
+                  <Wifi className="w-8 h-8 text-white" />
+                  <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: "#ffffff" }}>WiFi</span>
+                </div>
+              )}
 
               {/* Transportation */}
-              <div style={boxStyle} className="hover:opacity-80" onClick={() => setView("transportation")}>
+              <div style={{ ...boxStyle, gridColumn: deviceControls ? undefined : "span 2" }} className="hover:opacity-80" onClick={() => setView("transportation")}>
                 <Train className="w-8 h-8 text-white" />
                 <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: "#ffffff" }}>Transportation</span>
               </div>
@@ -230,7 +264,12 @@ export default function SettingsMenu() {
 
           {/* DISPLAY & BRIGHTNESS */}
           {view === "display" && (
-            <div className="flex flex-col gap-5 flex-1 justify-center">
+            <div className="flex flex-col gap-5 flex-1 show-scrollbar" style={{ overflowY: "auto", minHeight: 0, paddingRight: "6px", touchAction: "pan-y" }}>
+              {deviceControls && (
+                <BrightnessSlider label="Brightness" value={dimSettings.brightness} min={0.05}
+                  onChange={(v) => previewBrightness("brightness", v)} onRelease={restoreBrightness} testId="slider-brightness" />
+              )}
+
               {/* Fullscreen toggle */}
               <div className="flex items-center justify-between" style={{ padding: "0 4px" }}>
                 <span style={{ ...font, fontSize: "15px", fontWeight: 600, color: "#ffffff" }}>Full Screen</span>
@@ -332,6 +371,10 @@ export default function SettingsMenu() {
                     }} />
                   </button>
                 </div>
+                {dimSettings.enabled && deviceControls && (
+                  <BrightnessSlider label="Night brightness" value={dimSettings.nightBrightness} min={0.01}
+                    onChange={(v) => previewBrightness("nightBrightness", v)} onRelease={restoreBrightness} testId="slider-night-brightness" />
+                )}
                 {dimSettings.enabled && (
                   <div className="flex gap-[8px]">
                     {([

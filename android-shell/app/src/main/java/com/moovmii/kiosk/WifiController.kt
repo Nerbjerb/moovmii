@@ -35,6 +35,14 @@ class WifiController(context: Context) {
         return seen.values.toList()
     }
 
+    /** SSID of the network the tablet is on now, or null. */
+    fun currentSsid(): String? {
+        @Suppress("DEPRECATION")
+        val raw = wifiManager.connectionInfo?.ssid ?: return null
+        val ssid = raw.trim('"')
+        return if (ssid.isBlank() || ssid == "<unknown ssid>") null else ssid
+    }
+
     /** Joins the given network. Empty password = open network. Returns false if config was rejected. */
     fun connect(ssid: String, password: String): Boolean {
         @Suppress("DEPRECATION")

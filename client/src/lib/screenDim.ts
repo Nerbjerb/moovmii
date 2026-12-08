@@ -1,16 +1,18 @@
-// Screen dim schedule: software dim overlay during quiet hours.
-// (Hardware backlight control will ride the Android shell later; this module
-// is the source of truth for the schedule either way.)
+// Brightness and the night dim schedule. On tablets running moovmii app 1.1+
+// these set the real backlight (see lib/shell.ts); elsewhere night dimming
+// falls back to a dark overlay.
 
 export type ScreenDimSettings = {
   enabled: boolean;
   start: string; // "HH:MM" 24h — when dimming begins
   end: string;   // "HH:MM" 24h — when full brightness returns
+  brightness: number;      // normal brightness, 0.05..1
+  nightBrightness: number; // brightness during the dim window, 0.01..1
 };
 
 const KEY = "screenDimSettings";
 
-export const DEFAULT_SCREEN_DIM: ScreenDimSettings = { enabled: false, start: "23:00", end: "07:00" };
+export const DEFAULT_SCREEN_DIM: ScreenDimSettings = { enabled: false, start: "23:00", end: "07:00", brightness: 1, nightBrightness: 0.15 };
 
 export function getScreenDimSettings(): ScreenDimSettings {
   try {
@@ -35,6 +37,11 @@ export function isDimActive(settings: ScreenDimSettings, now: Date = new Date())
   const start = toMins(settings.start);
   const end = toMins(settings.end);
   return start < end ? t >= start && t < end : t >= start || t < end;
+}
+
+/** The brightness the screen should have right now. */
+export function currentBrightness(settings: ScreenDimSettings, now: Date = new Date()): number {
+  return isDimActive(settings, now) ? settings.nightBrightness : settings.brightness;
 }
 
 export function formatTime12(t: string): string {

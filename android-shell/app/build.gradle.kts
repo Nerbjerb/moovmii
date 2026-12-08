@@ -11,8 +11,8 @@ android {
         applicationId = "com.moovmii.kiosk"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         // The hosted moovmii web app the shell hands off to once WiFi validates.
         // Override per-environment: -PmoovmiiAppUrl=https://staging.moovmii.com

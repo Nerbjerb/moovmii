@@ -11,6 +11,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -18,9 +19,12 @@ import android.os.Looper
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 
 /**
@@ -32,6 +36,12 @@ import org.mozilla.geckoview.GeckoView
  * app rendered by GeckoView — a bundled, modern Mozilla engine, so old or broken
  * system WebViews (and their outdated certificate stores) never matter.
  * If connectivity is lost, falls back to the WiFi setup view automatically.
+ *
+ * Web app -> shell commands: the app adds "moovmiiShell/<SHELL_API>" to its user
+ * agent so the web app knows commands are available, and the web app sends them
+ * as moovmii-shell:// links, which are intercepted here and never navigate:
+ *   moovmii-shell://brightness?level=0.4   real backlight level, 0.01..1
+ *   moovmii-shell://wifi                   open the WiFi screen to change networks
  */
 class MainActivity : Activity() {
 
@@ -39,6 +49,8 @@ class MainActivity : Activity() {
         // GeckoRuntime must be created exactly once per process
         private var geckoRuntime: GeckoRuntime? = null
         private const val REQ_LOCATION = 1001
+        // Bump when adding commands; the web app checks this number.
+        private const val SHELL_API = 2
     }
 
     // WiFi scanning requires the Location permission. Device Owner installs
@@ -60,6 +72,12 @@ class MainActivity : Activity() {
     private lateinit var geckoView: GeckoView
     private lateinit var session: GeckoSession
     private lateinit var wifiSetupView: WifiSetupView
+    private lateinit var wifiController: WifiController
+    // WiFi screen opened from settings while online: don't bounce straight back
+    // to the app just because the old network still works. Return when the user
+    // taps "Back to moovmii", or once the network they picked is connected.
+    private var manualWifi = false
+    private var joiningSsid: String? = null
     private var showingApp = false
     private var appLoaded = false
     private var appEverLoaded = false // true once the web app has loaded successfully at least once
@@ -112,6 +130,48 @@ class MainActivity : Activity() {
         }
     }
 
+    // Intercepts moovmii-shell:// links from the web app (see class comment).
+    private val navigationDelegate = object : GeckoSession.NavigationDelegate {
+        override fun onLoadRequest(
+            sess: GeckoSession,
+            request: GeckoSession.NavigationDelegate.LoadRequest
+        ): GeckoResult<AllowOrDeny>? {
+            if (!request.uri.startsWith("moovmii-shell:")) return null // normal page loads
+            val uri = Uri.parse(request.uri)
+            runOnUiThread { handleShellCommand(uri) }
+            return GeckoResult.fromValue(AllowOrDeny.DENY)
+        }
+    }
+
+    private fun handleShellCommand(uri: Uri) {
+        when (uri.host) {
+            "brightness" -> uri.getQueryParameter("level")?.toFloatOrNull()?.let { setBrightness(it) }
+            "wifi" -> openWifiFromApp()
+        }
+    }
+
+    // Window brightness drives the real backlight while this app is on screen,
+    // which in kiosk mode is always. No special permission needed.
+    private fun setBrightness(level: Float) {
+        val lp = window.attributes
+        lp.screenBrightness = level.coerceIn(0.01f, 1f)
+        window.attributes = lp
+    }
+
+    private fun openWifiFromApp() {
+        manualWifi = true
+        joiningSsid = null
+        wifiSetupView.setOpenedFromApp(true)
+        showWifiSetup()
+    }
+
+    private fun leaveWifiScreen() {
+        manualWifi = false
+        joiningSsid = null
+        wifiSetupView.setOpenedFromApp(false)
+        attemptShowApp()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -125,13 +185,23 @@ class MainActivity : Activity() {
                 .build()
         ).also { geckoRuntime = it }
 
-        session = GeckoSession()
+        session = GeckoSession(
+            GeckoSessionSettings.Builder()
+                .userAgentOverride("${GeckoSession.getDefaultUserAgent()} moovmiiShell/$SHELL_API")
+                .build()
+        )
         session.progressDelegate = progressDelegate
+        session.navigationDelegate = navigationDelegate
         session.open(runtime)
         geckoView = GeckoView(this)
         geckoView.setSession(session)
 
-        wifiSetupView = WifiSetupView(this, WifiController(this), ::hasLocationPermission, ::requestLocationPermission, ::attemptShowApp)
+        wifiController = WifiController(this)
+        wifiSetupView = WifiSetupView(
+            this, wifiController, ::hasLocationPermission, ::requestLocationPermission, ::attemptShowApp,
+            onJoin = { ssid -> joiningSsid = ssid },
+            leaveWifi = ::leaveWifiScreen,
+        )
 
         val root = FrameLayout(this)
         root.addView(geckoView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -183,6 +253,17 @@ class MainActivity : Activity() {
     // Try to hand off to the app if there's any network; safe to call repeatedly
     private fun attemptShowApp() {
         if (showingApp) return
+        if (manualWifi) {
+            // Changing networks from settings: only return once the chosen one is up
+            val target = joiningSsid ?: return
+            if (hasNetwork() && wifiController.currentSsid() == target) {
+                manualWifi = false
+                joiningSsid = null
+                wifiSetupView.setOpenedFromApp(false)
+                showApp()
+            }
+            return
+        }
         if (hasNetwork()) showApp()
     }
 

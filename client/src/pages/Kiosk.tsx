@@ -19,7 +19,8 @@ import { getDeviceId } from "@/lib/deviceId";
 import { syncDeviceConfig, getDeviceToken } from "@/lib/deviceConfigSync";
 import { savePreference, toggleFavorite as toggleStoredFavorite } from "@/lib/localStorageDB";
 import { getCitibikeShowParking } from "@/pages/CitibikePreferences";
-import { getScreenDimSettings, isDimActive } from "@/lib/screenDim";
+import { getScreenDimSettings, isDimActive, currentBrightness } from "@/lib/screenDim";
+import { hasDeviceControls, setDeviceBrightness } from "@/lib/shell";
 import { FERRY_LINE_MAP, getFerryRoutesForStop } from "@/lib/ferryConfig";
 import type { KioskTile } from "@/lib/localStorageDB";
 import TileScreen, { type TileScreenItem } from "@/components/tiles/TileScreen";
@@ -73,13 +74,20 @@ export default function Kiosk() {
   const [isEditMode, setIsEditMode] = useState(false);
   const showParking = getCitibikeShowParking();
 
-  // Screen dim schedule: dark overlay during quiet hours; any tap wakes to
-  // full brightness for 60s, then re-dims while still inside the window
+  // Brightness + night dim schedule. Tablets with device controls set the real
+  // backlight (normal level, or the night level inside the dim window); others
+  // get a dark overlay at night. Any tap during the night wakes the screen to
+  // normal brightness for 60s, then it re-dims while still inside the window.
+  const deviceControls = hasDeviceControls();
   const [isDimmed, setIsDimmed] = useState(false);
   const dimWakeUntil = useRef(0);
   useEffect(() => {
-    const evaluate = () =>
-      setIsDimmed(isDimActive(getScreenDimSettings()) && Date.now() > dimWakeUntil.current);
+    const evaluate = () => {
+      const s = getScreenDimSettings();
+      const dimmed = isDimActive(s) && Date.now() > dimWakeUntil.current;
+      setIsDimmed(dimmed);
+      setDeviceBrightness(dimmed ? s.nightBrightness : s.brightness);
+    };
     evaluate();
     const id = setInterval(evaluate, 5000);
     return () => clearInterval(id);
@@ -87,6 +95,7 @@ export default function Kiosk() {
   const wakeScreen = () => {
     dimWakeUntil.current = Date.now() + 60_000;
     setIsDimmed(false);
+    setDeviceBrightness(getScreenDimSettings().brightness);
   };
 
   // Auto-update: kiosks run this page indefinitely, so poll /api/version every
@@ -812,7 +821,7 @@ export default function Kiosk() {
           </main>
         </div>
         {isDimmed && (
-          <div onPointerDown={(e) => { e.stopPropagation(); wakeScreen(); }} style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.75)", zIndex: 300 }} />
+          <div onPointerDown={(e) => { e.stopPropagation(); wakeScreen(); }} style={{ position: "fixed", inset: 0, backgroundColor: deviceControls ? "transparent" : "rgba(0, 0, 0, 0.75)", zIndex: 300 }} data-testid="screen-dim-overlay" />
         )}
       </div>
     );
@@ -1074,7 +1083,7 @@ export default function Kiosk() {
       {isDimmed && (
         <div
           onPointerDown={(e) => { e.stopPropagation(); wakeScreen(); }}
-          style={{ position: "fixed", inset: 0, backgroundColor: "rgba(0, 0, 0, 0.75)", zIndex: 300 }}
+          style={{ position: "fixed", inset: 0, backgroundColor: deviceControls ? "transparent" : "rgba(0, 0, 0, 0.75)", zIndex: 300 }}
           data-testid="screen-dim-overlay"
         />
       )}

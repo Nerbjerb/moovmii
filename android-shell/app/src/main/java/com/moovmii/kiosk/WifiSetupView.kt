@@ -32,6 +32,8 @@ class WifiSetupView(
     private val hasLocationPermission: () -> Boolean,
     private val requestLocationPermission: () -> Unit,
     private val retryConnection: () -> Unit,
+    private val onJoin: (String) -> Unit,
+    private val leaveWifi: () -> Unit,
 ) : FrameLayout(context) {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -47,6 +49,8 @@ class WifiSetupView(
     private val connectButton: Button
     private val connectingScreen: LinearLayout
     private val connectingText: TextView
+    private val retryButton: Button
+    private val returnButton: Button
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -81,14 +85,30 @@ class WifiSetupView(
             addView(ScrollView(context).apply { addView(networkList) },
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
             // Escape hatch: if already on a working network, skip straight to the app
-            addView(Button(context).apply {
+            retryButton = Button(context).apply {
                 text = "Already connected? Retry"
                 isAllCaps = false
                 textSize = 14f
                 setTextColor(Color.parseColor("#888888"))
                 setBackgroundColor(Color.TRANSPARENT)
                 setOnClickListener { retryConnection() }
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            }
+            addView(retryButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8)
+            })
+            // Shown when opened from settings: go back without changing networks
+            returnButton = Button(context).apply {
+                text = "Back to moovmii"
+                isAllCaps = false
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(Color.BLACK)
+                background = rounded(Color.WHITE, 6)
+                setPadding(dp(28), dp(10), dp(28), dp(10))
+                visibility = GONE
+                setOnClickListener { leaveWifi() }
+            }
+            addView(returnButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8)
             })
         }
@@ -168,6 +188,12 @@ class WifiSetupView(
         showScreen(listScreen)
     }
 
+    /** Opened from settings (true) vs. shown because the tablet is offline (false). */
+    fun setOpenedFromApp(fromApp: Boolean) {
+        returnButton.visibility = if (fromApp) VISIBLE else GONE
+        retryButton.visibility = if (fromApp) GONE else VISIBLE
+    }
+
     private fun lpWrap() = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
     )
@@ -235,13 +261,14 @@ class WifiSetupView(
             }
             return
         }
+        val current = wifi.currentSsid()
         for (network in networks) {
-            networkList.addView(networkRow(network),
+            networkList.addView(networkRow(network, network.ssid == current),
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(58)).apply { bottomMargin = dp(8) })
         }
     }
 
-    private fun networkRow(network: WifiNetwork): View =
+    private fun networkRow(network: WifiNetwork, connected: Boolean): View =
         LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -249,6 +276,7 @@ class WifiSetupView(
             setPadding(dp(16), 0, dp(16), 0)
             addView(text(16f, Color.WHITE, bold = true, value = network.ssid),
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            if (connected) addView(text(13f, Color.parseColor("#4ADE80"), bold = true, value = "Connected   "))
             addView(text(13f, Color.parseColor("#aaaaaa"),
                 value = "▂▄▆█".take(network.strength) + (if (network.secured) "  🔒" else "")))
             setOnClickListener {
@@ -276,6 +304,7 @@ class WifiSetupView(
             connectFailed(network)
             return
         }
+        onJoin(network.ssid)
 
         // MainActivity navigates away once the network validates; if that never
         // happens, fall back to the password screen with an error
