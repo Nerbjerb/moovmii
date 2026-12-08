@@ -12,9 +12,9 @@ const font = { fontFamily: "Helvetica, Arial, sans-serif" };
 const scaleMap: Record<string, number> = { "800x480": 1, "1024x600": 1.25, "1280x800": 1.6, "1920x1080": 2.25 };
 const TOKEN_KEY = "moovmii_device_token";
 const PAIR_WEB_URL = "https://app.moovmii.com/pair"; // QR deep-link target (phone)
-// Branded URL shown for manual entry. Today: pair.moovmii.com (GoDaddy subdomain
-// forward → app.moovmii.com/pair). Later, switch to "moovmii.com/pair".
-const PAIR_DISPLAY_URL = "pair.moovmii.com";
+// URL shown for manual entry. pair.moovmii.com (a planned forward to
+// app.moovmii.com/pair) does not resolve yet, so show the address that works.
+const PAIR_DISPLAY_URL = "app.moovmii.com/pair";
 
 export default function PairDevice() {
   const [, setLocation] = useLocation();
