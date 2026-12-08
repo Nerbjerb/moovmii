@@ -17,7 +17,8 @@ export type TrainData = {
   alertLines?: string[];
   isBus?: boolean;
 };
-export type CitibikeData = { ebikes: number; bikes: number; docks: number };
+// docks (open parking spots, the "P") is shown only when provided.
+export type CitibikeData = { ebikes: number; bikes: number; docks?: number | null };
 export type DrivingData = { via: string; minutes: number; interstate?: string | null; delayed?: boolean };
 
 const vertical = (text: string) => (
@@ -84,21 +85,30 @@ export function CitibikeTile({ data }: { data: CitibikeData }) {
   const dot = (left: number, width: number, fill: string) => (
     <div style={{ position: "absolute", left, top: 28, width, height: 28, borderRadius: 28, backgroundColor: fill }} />
   );
+  const parking = data.docks !== undefined && data.docks !== null;
+  const eX = parking ? 52 : 66;   // e-bike dot
+  const bX = parking ? 110 : 156; // bike dot
   return (
     <div style={{ position: "relative", width: 246, height: CARD_H }}>
       <div style={card(0, 246)} />
       <img src={citibikeLogo} alt="Citibike" style={{ position: "absolute", left: 19 - 26, top: 39 - 8, width: 52, height: 16, transform: "rotate(-90deg)" }} />
       <div style={{ position: "absolute", left: 48, top: 24, width: 186, height: 35, borderRadius: 28, backgroundColor: "#ac2a9e" }} />
-      {dot(52, 28, "rgba(221,221,221,0.87)")}
-      <img src={ebike} alt="e-bikes" style={{ position: "absolute", left: 58, top: 34, width: 15, transform: "scaleX(-1)" }} />
-      <img src={ebikeBolt} alt="" style={{ position: "absolute", left: 59, top: 46, width: 12.4 }} />
-      <Text x={90} y={29} size={22} bold center>{data.ebikes}</Text>
-      {dot(110, 27, "#690061")}
-      <img src={bike} alt="bikes" style={{ position: "absolute", left: 114, top: 35, width: 18, transform: "scaleX(-1)" }} />
-      <Text x={151} y={29} size={22} bold center>{data.bikes}</Text>
-      {dot(176, 27, "#690061")}
-      <Text x={184} y={31} size={18} bold>P</Text>
-      <Text x={215} y={29} size={22} bold center>{data.docks}</Text>
+      {/* e-bikes, bikes and, when parking is shown, open docks. Without parking
+          the two groups are spread across the pill. */}
+      {dot(eX, 28, "rgba(221,221,221,0.87)")}
+      <img src={ebike} alt="e-bikes" style={{ position: "absolute", left: eX + 6, top: 34, width: 15, transform: "scaleX(-1)" }} />
+      <img src={ebikeBolt} alt="" style={{ position: "absolute", left: eX + 7, top: 46, width: 12.4 }} />
+      <Text x={eX + (parking ? 38 : 47)} y={29} size={22} bold center>{data.ebikes}</Text>
+      {dot(bX, 27, "#690061")}
+      <img src={bike} alt="bikes" style={{ position: "absolute", left: bX + 4, top: 35, width: 18, transform: "scaleX(-1)" }} />
+      <Text x={bX + (parking ? 41 : 46)} y={29} size={22} bold center>{data.bikes}</Text>
+      {parking && (
+        <>
+          {dot(176, 27, "#690061")}
+          <Text x={184} y={31} size={18} bold>P</Text>
+          <Text x={215} y={29} size={22} bold center>{data.docks as number}</Text>
+        </>
+      )}
     </div>
   );
 }

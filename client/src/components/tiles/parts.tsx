@@ -58,7 +58,7 @@ export function Bullet({ line, x, y, size, alert, bus }: { line: string; x: numb
   return (
     <div style={box}>
       {bus ? (
-        <div style={{ width: "100%", height: "78%", marginTop: "11%", borderRadius: Math.max(3, size * 0.12), backgroundColor: /SBS|\+/.test(line) ? "#00ADEF" : "#0039A6", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: font, fontWeight: 700, color: "#fff", fontSize: Math.min(size * 0.42, (size * 1.6) / Math.max(2, code.length)) }}>
+        <div style={{ width: "100%", height: "78%", marginTop: "11%", borderRadius: Math.max(3, size * 0.12), backgroundColor: /SBS|\+/.test(line) ? "#00ADEF" : "#0039A6", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: font, fontWeight: 700, color: "#fff", fontSize: Math.min(size * 0.42, (size * 0.9) / (code.length * 0.7)), overflow: "hidden", whiteSpace: "nowrap" }}>
           {code}
         </div>
       ) : icon ? (

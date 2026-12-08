@@ -600,18 +600,20 @@ export default function Kiosk() {
 
   // --- Tile display data: one arrivals query per train tile, one route query
   // per driving tile (same sources and refresh rates as the row screen).
+  // Results are looked up by query key, and each key is requested once: two
+  // tiles for the same stop would otherwise shift every later tile's data.
   const trainTiles = tileList.filter((t) => !isNonFetchableRow(t.line));
-  const tileArrivals = useQueries({
-    queries: trainTiles.map((t, i) => {
-      const key = getArrivalsQueryKey(t as unknown as KioskPreference, i + 1);
-      return { queryKey: key, queryFn: makeArrivalQueryFn(key), refetchInterval: 30 * 1000 };
-    }),
+  const tileKeyOf = (t: KioskTile) => getArrivalsQueryKey(t as unknown as KioskPreference, 1);
+  const tileKeys = Array.from(new Map(trainTiles.map((t) => { const k = tileKeyOf(t); return [JSON.stringify(k), k] as const; })).values());
+  const tileArrivalResults = useQueries({
+    queries: tileKeys.map((key) => ({ queryKey: key, queryFn: makeArrivalQueryFn(key), refetchInterval: 30 * 1000 })),
   });
+  const tileArrivalsByKey = new Map(tileKeys.map((k, i) => [JSON.stringify(k), tileArrivalResults[i]?.data as SubwayArrival | undefined]));
   const parseJson = (s: string): any => { try { return JSON.parse(s); } catch { return null; } };
   const drivingTiles = tileList.filter((t) => t.line === 'DRIVING');
+  const drivingSlots = Array.from(new Map(drivingTiles.map((t) => [t.stop, parseJson(t.stop) ?? {}] as const)).entries());
   const tileRoutes = useQueries({
-    queries: drivingTiles.map((t) => {
-      const slot = parseJson(t.stop) ?? {};
+    queries: drivingSlots.map(([, slot]) => {
       return {
         queryKey: ['/api/driving/route', slot.origin, slot.destination],
         queryFn: async () => {
@@ -754,12 +756,13 @@ export default function Kiosk() {
       const ebikes = st?.ebikes_available ?? 0;
       return {
         id, kind: 'citibike', label: v.name ?? v.slots?.find((x: any) => x?.id)?.name ?? 'Citi Bike',
-        data: { ebikes, bikes: Math.max(0, (st?.bikes_available ?? 0) - ebikes), docks: st?.docks_available ?? 0 },
+        // Open docks (the P) follow the tablet's Citi Bike "Show parking" switch
+        data: { ebikes, bikes: Math.max(0, (st?.bikes_available ?? 0) - ebikes), docks: showParking ? (st?.docks_available ?? 0) : null },
       };
     }
     if (t.line === 'DRIVING') {
       const slot = parseJson(t.stop) ?? {};
-      const route: any = tileRoutes[drivingTiles.indexOf(t)]?.data;
+      const route: any = tileRoutes[drivingSlots.findIndex(([stop]) => stop === t.stop)]?.data;
       const label = slot.originName && slot.destName ? `${slot.originName} to ${slot.destName}` : route ? `${route.originCity} to ${route.destCity}` : 'Driving';
       return {
         id, kind: 'driving', label,
@@ -772,7 +775,7 @@ export default function Kiosk() {
       };
     }
     const pref = t as unknown as KioskPreference;
-    const raw = tileArrivals[trainTiles.indexOf(t)]?.data as SubwayArrival | undefined;
+    const raw = tileArrivalsByKey.get(JSON.stringify(tileKeyOf(t)));
     const track = padArrivals(applyCommuteFilter(raw || fallback(pref, t.line)));
     const lines = track.arrivalLines.length ? track.arrivalLines : [t.line];
     const fix = (text: string) => (track.isBus ? busCase(text) : text);
