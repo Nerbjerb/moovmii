@@ -7,7 +7,7 @@ import moovmiiLogoV2 from "@assets/moovmii logo v2 (White).png";
 import { getDeviceId } from "@/lib/deviceId";
 import { saveSettings } from "@/lib/localStorageDB";
 import { getScreenDimSettings, saveScreenDimSettings, currentBrightness, formatTime12, TIME_OPTIONS, type ScreenDimSettings } from "@/lib/screenDim";
-import { hasDeviceControls, setDeviceBrightness, openDeviceWifi } from "@/lib/shell";
+import { hasDeviceControls, setDeviceBrightness, openDeviceWifi, shellInfo, fetchLatestShellRelease, canSelfUpdate, requestShellUpdate, type ShellRelease } from "@/lib/shell";
 import type { KioskSettings } from "@shared/schema";
 
 const font = { fontFamily: "Helvetica, Arial, sans-serif" };
@@ -34,7 +34,7 @@ function BrightnessSlider({ label, value, min, onChange, onRelease, testId }: {
   );
 }
 
-type View = "home" | "general" | "display" | "transportation";
+type View = "home" | "general" | "display" | "transportation" | "wifi-help";
 
 const transportModes = [
   { label: "Train",    icon: Train, path: "/train-settings"   },
@@ -94,6 +94,14 @@ export default function SettingsMenu() {
     if (!("brightness" in patch) && !("nightBrightness" in patch)) setDeviceBrightness(currentBrightness(next));
   };
   const deviceControls = hasDeviceControls();
+  // Which moovmii Android app this tablet runs, and whether a newer one exists
+  const shell = shellInfo();
+  const [latestShell, setLatestShell] = useState<ShellRelease | null>(null);
+  const [updateStarted, setUpdateStarted] = useState(false);
+  useEffect(() => { fetchLatestShellRelease().then(setLatestShell); }, []);
+  const appVersionLabel = shell.api > 0
+    ? `moovmii app ${shell.versionName}`
+    : shell.looksLikeTablet ? "moovmii app 1.0 (older version)" : "Web browser (not the moovmii tablet app)";
   const previewBrightness = (key: "brightness" | "nightBrightness", v: number) => {
     updateDimSettings({ [key]: v });
     setDeviceBrightness(v);
@@ -190,7 +198,7 @@ export default function SettingsMenu() {
           {/* Title */}
           <div className="flex items-center justify-center pt-2 pb-3">
             <span style={{ ...font, fontSize: "22px", fontWeight: 700, color: "#ffffff" }}>
-              {view === "home" ? "Settings" : view === "general" ? "General" : view === "display" ? "Display & Brightness" : "Transportation"}
+              {view === "home" ? "Settings" : view === "general" ? "General" : view === "display" ? "Display & Brightness" : view === "wifi-help" ? "WiFi" : "Transportation"}
             </span>
           </div>
 
@@ -209,20 +217,59 @@ export default function SettingsMenu() {
                 <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: "#ffffff" }}>Display & Brightness</span>
               </div>
 
-              {/* WiFi: opens the tablet app's own WiFi screen. Hidden where the app
-                  can't do that (browsers, older app versions). */}
-              {deviceControls && (
-                <div style={boxStyle} className="hover:opacity-80" onClick={openDeviceWifi} data-testid="button-wifi">
-                  <Wifi className="w-8 h-8 text-white" />
-                  <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: "#ffffff" }}>WiFi</span>
-                </div>
-              )}
+              {/* WiFi: opens the tablet app's own WiFi screen. Where the app can't
+                  do that (browsers, app 1.0) it explains how to get there. */}
+              <div style={boxStyle} className="hover:opacity-80" onClick={() => (deviceControls ? openDeviceWifi() : setView("wifi-help"))} data-testid="button-wifi">
+                <Wifi className="w-8 h-8 text-white" />
+                <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: "#ffffff" }}>WiFi</span>
+              </div>
 
               {/* Transportation */}
-              <div style={{ ...boxStyle, gridColumn: deviceControls ? undefined : "span 2" }} className="hover:opacity-80" onClick={() => setView("transportation")}>
+              <div style={boxStyle} className="hover:opacity-80" onClick={() => setView("transportation")}>
                 <Train className="w-8 h-8 text-white" />
                 <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: "#ffffff" }}>Transportation</span>
               </div>
+            </div>
+          )}
+
+          {/* App version + update, bottom-left of the settings home */}
+          {view === "home" && (
+            <div className="absolute flex items-center gap-3" style={{ left: "20px", bottom: "14px" }} data-testid="text-app-version">
+              <span style={{ ...font, fontSize: "12px", color: "#777" }}>{appVersionLabel}</span>
+              {canSelfUpdate(latestShell) && (
+                <button
+                  disabled={updateStarted}
+                  onClick={() => { setUpdateStarted(true); requestShellUpdate(latestShell); }}
+                  style={{ ...font, fontSize: "12px", fontWeight: 700, color: updateStarted ? "#777" : "#000", backgroundColor: updateStarted ? "#2D2C31" : "#fff", border: "none", borderRadius: "6px", padding: "6px 12px", cursor: updateStarted ? "default" : "pointer" }}
+                  data-testid="button-update-app"
+                >
+                  {updateStarted ? "Updating…" : `Update to ${latestShell.versionName}`}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* WIFI HELP: shown where the tablet app can't open its WiFi screen */}
+          {view === "wifi-help" && (
+            <div className="flex flex-col gap-4 flex-1 justify-center" style={{ padding: "0 40px" }} data-testid="view-wifi-help">
+              <span style={{ ...font, fontSize: "17px", fontWeight: 700, color: "#fff" }}>
+                {shell.looksLikeTablet ? "This tablet needs a newer moovmii app to change WiFi here" : "WiFi is changed on the moovmii tablet"}
+              </span>
+              {shell.looksLikeTablet ? (
+                <>
+                  <span style={{ ...font, fontSize: "14px", color: "#bbb", lineHeight: 1.5 }}>
+                    Changing networks from settings needs moovmii app 1.1 or newer. To update, open this address in the tablet's browser and install the download:
+                  </span>
+                  <span style={{ ...font, fontSize: "18px", fontWeight: 700, color: "#FFD200" }}>app.moovmii.com/downloads</span>
+                  <span style={{ ...font, fontSize: "13px", color: "#888", lineHeight: 1.5 }}>
+                    Until then, the WiFi screen appears by itself whenever the tablet loses its connection.
+                  </span>
+                </>
+              ) : (
+                <span style={{ ...font, fontSize: "14px", color: "#bbb", lineHeight: 1.5 }}>
+                  Open Settings → WiFi on the tablet itself. It needs moovmii app 1.1 or newer.
+                </span>
+              )}
             </div>
           )}
 

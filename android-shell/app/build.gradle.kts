@@ -11,13 +11,16 @@ android {
         applicationId = "com.moovmii.kiosk"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = (project.findProperty("moovmiiVersionCode") as String?)?.toInt() ?: 3
+        versionName = "1.2"
 
         // The hosted moovmii web app the shell hands off to once WiFi validates.
         // Override per-environment: -PmoovmiiAppUrl=https://staging.moovmii.com
         val appUrl = (project.findProperty("moovmiiAppUrl") as String?) ?: "https://app.moovmii.com"
         buildConfigField("String", "APP_URL", "\"$appUrl\"")
+        // Where self-update downloads builds: <base>/<release tag>/app-<abi>-<buildType>.apk
+        val updateBase = (project.findProperty("moovmiiUpdateBaseUrl") as String?) ?: "https://github.com/Nerbjerb/moovmii/releases/download"
+        buildConfigField("String", "UPDATE_BASE_URL", "\"$updateBase\"")
     }
 
     buildFeatures {

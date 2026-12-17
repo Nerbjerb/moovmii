@@ -326,6 +326,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
     res.json({ bundle: servedBundle, epoch: process.env.FORCE_RELOAD || "" });
   });
 
+  // Latest Android app release, for self-update. Each release carries a small
+  // shell-version.json asset ({ versionCode, versionName, tag }); releases
+  // without one (v1, v1.1) simply report "nothing newer".
+  let shellLatest: { at: number; value: { versionCode: number; versionName: string; tag: string } } | null = null;
+  app.get("/api/shell/latest", async (_req, res) => {
+    const none = { versionCode: 0, versionName: "", tag: "" };
+    // Local testing: SHELL_LATEST_JSON='{"versionCode":4,"versionName":"1.3","tag":"shell-test"}'
+    if (process.env.SHELL_LATEST_JSON) return res.json(JSON.parse(process.env.SHELL_LATEST_JSON));
+    try {
+      if (!shellLatest || Date.now() - shellLatest.at > 10 * 60 * 1000) {
+        const r = await fetch("https://github.com/Nerbjerb/moovmii/releases/latest/download/shell-version.json");
+        const j = r.ok ? ((await r.json()) as any) : null;
+        const ok = j && Number.isInteger(j.versionCode) && typeof j.tag === "string" && /^[A-Za-z0-9._-]{1,60}$/.test(j.tag);
+        shellLatest = { at: Date.now(), value: ok ? { versionCode: j.versionCode, versionName: String(j.versionName ?? ""), tag: j.tag } : none };
+      }
+      res.json(shellLatest.value);
+    } catch {
+      res.json(shellLatest?.value ?? none);
+    }
+  });
+
   // APK downloads: redirect to GitHub Release assets — the shell APKs are too
   // large for the git repo (>100MB), so releases host the binaries and this
   // route keeps a stable app.moovmii.com/downloads/... URL for tablets/QR provisioning

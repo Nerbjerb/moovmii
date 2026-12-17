@@ -16,9 +16,13 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.graphics.Color
+import android.util.Log
+import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.TextView
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -42,6 +46,10 @@ import org.mozilla.geckoview.GeckoView
  * as moovmii-shell:// links, which are intercepted here and never navigate:
  *   moovmii-shell://brightness?level=0.4   real backlight level, 0.01..1
  *   moovmii-shell://wifi                   open the WiFi screen to change networks
+ *   moovmii-shell://update?tag=shell-v1.2&versionCode=3   install a newer app build
+ *
+ * The user agent marker is "moovmiiShell/<api> (<versionName>; <versionCode>; owner|user)",
+ * where owner means this app is Device Owner (updates install without a prompt).
  */
 class MainActivity : Activity() {
 
@@ -50,7 +58,7 @@ class MainActivity : Activity() {
         private var geckoRuntime: GeckoRuntime? = null
         private const val REQ_LOCATION = 1001
         // Bump when adding commands; the web app checks this number.
-        private const val SHELL_API = 2
+        private const val SHELL_API = 3
     }
 
     // WiFi scanning requires the Location permission. Device Owner installs
@@ -73,6 +81,15 @@ class MainActivity : Activity() {
     private lateinit var session: GeckoSession
     private lateinit var wifiSetupView: WifiSetupView
     private lateinit var wifiController: WifiController
+    private lateinit var updateBanner: TextView
+    private val updater by lazy {
+        Updater(applicationContext) { message ->
+            runOnUiThread {
+                updateBanner.text = message ?: ""
+                updateBanner.visibility = if (message == null) View.GONE else View.VISIBLE
+            }
+        }
+    }
     // WiFi screen opened from settings while online: don't bounce straight back
     // to the app just because the old network still works. Return when the user
     // taps "Back to moovmii", or once the network they picked is connected.
@@ -144,9 +161,15 @@ class MainActivity : Activity() {
     }
 
     private fun handleShellCommand(uri: Uri) {
+        Log.i("moovmiiShell", "command $uri")
         when (uri.host) {
             "brightness" -> uri.getQueryParameter("level")?.toFloatOrNull()?.let { setBrightness(it) }
             "wifi" -> openWifiFromApp()
+            "update" -> {
+                val tag = uri.getQueryParameter("tag") ?: return
+                val code = uri.getQueryParameter("versionCode")?.toIntOrNull() ?: return
+                updater.update(tag, code)
+            }
         }
     }
 
@@ -187,7 +210,10 @@ class MainActivity : Activity() {
 
         session = GeckoSession(
             GeckoSessionSettings.Builder()
-                .userAgentOverride("${GeckoSession.getDefaultUserAgent()} moovmiiShell/$SHELL_API")
+                .userAgentOverride(
+                    "${GeckoSession.getDefaultUserAgent()} moovmiiShell/$SHELL_API " +
+                        "(${BuildConfig.VERSION_NAME}; ${BuildConfig.VERSION_CODE}; ${if (dpm.isDeviceOwnerApp(packageName)) "owner" else "user"})"
+                )
                 .build()
         )
         session.progressDelegate = progressDelegate
@@ -206,6 +232,16 @@ class MainActivity : Activity() {
         val root = FrameLayout(this)
         root.addView(geckoView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         root.addView(wifiSetupView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        // Progress line shown while an app update downloads and installs
+        updateBanner = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#CC000000"))
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding(0, 14, 0, 14)
+            visibility = View.GONE
+        }
+        root.addView(updateBanner, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         setContentView(root)
 
         if (hasNetwork()) showApp() else showWifiSetup()

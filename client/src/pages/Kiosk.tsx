@@ -20,7 +20,7 @@ import { syncDeviceConfig, getDeviceToken } from "@/lib/deviceConfigSync";
 import { savePreference, toggleFavorite as toggleStoredFavorite } from "@/lib/localStorageDB";
 import { getCitibikeShowParking } from "@/pages/CitibikePreferences";
 import { getScreenDimSettings, isDimActive, currentBrightness } from "@/lib/screenDim";
-import { hasDeviceControls, setDeviceBrightness } from "@/lib/shell";
+import { hasDeviceControls, setDeviceBrightness, shellInfo, fetchLatestShellRelease, canSelfUpdate, requestShellUpdate } from "@/lib/shell";
 import { FERRY_LINE_MAP, getFerryRoutesForStop } from "@/lib/ferryConfig";
 import type { KioskTile } from "@/lib/localStorageDB";
 import TileScreen, { type TileScreenItem } from "@/components/tiles/TileScreen";
@@ -97,6 +97,26 @@ export default function Kiosk() {
     setIsDimmed(false);
     setDeviceBrightness(getScreenDimSettings().brightness);
   };
+
+  // Android app updates: Device Owner tablets install a newer app release by
+  // themselves between 2 and 5 AM (the app restarts for a few seconds). Other
+  // tablets need a person to confirm Android's prompt, so they update only
+  // from the button in settings. At most one attempt per day.
+  useEffect(() => {
+    if (!shellInfo().owner) return;
+    const tick = async () => {
+      const hour = new Date().getHours();
+      if (hour < 2 || hour >= 5) return;
+      const last = Number(localStorage.getItem("shellUpdateAttemptAt") || 0);
+      if (Date.now() - last < 20 * 60 * 60 * 1000) return;
+      const latest = await fetchLatestShellRelease();
+      if (!canSelfUpdate(latest)) return;
+      localStorage.setItem("shellUpdateAttemptAt", String(Date.now()));
+      requestShellUpdate(latest);
+    };
+    const id = setInterval(tick, 30 * 60 * 1000);
+    return () => clearInterval(id);
+  }, []);
 
   // Auto-update: kiosks run this page indefinitely, so poll /api/version every
   // minute and reload when the served bundle changes (a deploy) or the server's
