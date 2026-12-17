@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import { useQuery, useQueries } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { usePressScroll } from "@/hooks/use-press-scroll";
@@ -16,7 +16,8 @@ import type { WeatherIconName } from "@shared/weatherIconMapper";
 import { getStopId, getSameColorLines, lineServesStop } from "@shared/stopMetadata";
 import moovmiiLogoV2 from "@assets/moovmii logo v2 (White).png";
 import { getDeviceId } from "@/lib/deviceId";
-import { syncDeviceConfig, getDeviceToken } from "@/lib/deviceConfigSync";
+import { syncDeviceConfig, getDeviceToken, isEditActive, endPhoneEdit } from "@/lib/deviceConfigSync";
+import SettingsLauncher, { getGearChoice } from "@/components/SettingsLauncher";
 import { savePreference, toggleFavorite as toggleStoredFavorite } from "@/lib/localStorageDB";
 import { getCitibikeShowParking } from "@/pages/CitibikePreferences";
 import { getScreenDimSettings, isDimActive, currentBrightness } from "@/lib/screenDim";
@@ -72,7 +73,18 @@ function FavoriteBox({ favorited, label, onClick, standalone }: { favorited: boo
 
 export default function Kiosk() {
   const [isEditMode, setIsEditMode] = useState(false);
+  // Bumped whenever settings arrive from the server (phone editing), so values
+  // read straight from the tablet's storage are read again.
+  const [configEpoch, setConfigEpoch] = useState(0);
   const showParking = getCitibikeShowParking();
+
+  // Gear button: ask whether to edit here or on a phone (or go straight to the
+  // remembered choice). While a phone is editing, a small marker shows on the
+  // display and changes are picked up every few seconds.
+  const [launcher, setLauncher] = useState<null | "choose" | "phone">(null);
+  const [phoneEditing, setPhoneEditing] = useState(false);
+  const fastSyncUntil = useRef(0);
+  const syncNow = useRef<() => void>(() => {});
 
   // Brightness + night dim schedule. Tablets with device controls set the real
   // backlight (normal level, or the night level inside the dim window); others
@@ -91,7 +103,7 @@ export default function Kiosk() {
     evaluate();
     const id = setInterval(evaluate, 5000);
     return () => clearInterval(id);
-  }, []);
+  }, [configEpoch]);
   const wakeScreen = () => {
     dimWakeUntil.current = Date.now() + 60_000;
     setIsDimmed(false);
@@ -160,22 +172,71 @@ export default function Kiosk() {
   // Paired tablets pull their config from the server (mirrored into localStorage,
   // which stays the offline cache). Polls config_version; re-renders on change.
   // No-op for unpaired tablets (the existing beta units) — they keep localStorage.
+  // Checks every 20s normally, every 3s while a phone is editing this tablet.
   useEffect(() => {
     let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let running = false;
     const run = async () => {
+      if (running) return;
+      running = true;
+      clearTimeout(timer);
       const changed = await syncDeviceConfig();
-      if (changed && alive) {
+      running = false;
+      if (!alive) return;
+      if (changed) {
         queryClient.invalidateQueries({ queryKey: ['/api/preferences', deviceId] });
         queryClient.invalidateQueries({ queryKey: ['/api/tiles', deviceId] });
         queryClient.invalidateQueries({ queryKey: ['/api/favorites', deviceId] });
         queryClient.invalidateQueries({ queryKey: ['/api/weather'] });
         queryClient.invalidateQueries({ queryKey: ['/api/settings', deviceId] });
+        setConfigEpoch((e) => e + 1);
       }
+      const editing = isEditActive();
+      setPhoneEditing(editing);
+      timer = setTimeout(run, editing || Date.now() < fastSyncUntil.current ? 3000 : 20000);
     };
+    syncNow.current = run;
     run();
-    const t = setInterval(run, 20000);
-    return () => { alive = false; clearInterval(t); };
+    return () => { alive = false; clearTimeout(timer); };
   }, [deviceId]);
+
+  const openSettingsOnScreen = (rowLayout: boolean) => {
+    setLauncher(null);
+    if (rowLayout) setIsEditMode(true); else setLocation('/settings-menu');
+  };
+  const onGear = (rowLayout: boolean) => {
+    const choice = getGearChoice();
+    if (choice === "screen") openSettingsOnScreen(rowLayout);
+    else setLauncher(choice === "phone" ? "phone" : "choose");
+  };
+  const stopPhoneEditing = async () => {
+    setPhoneEditing(false);
+    await endPhoneEdit();
+  };
+  const launcherFor = (rowLayout: boolean) => (
+    <>
+      {launcher && (
+        <SettingsLauncher
+          view={launcher}
+          onView={setLauncher}
+          onClose={() => setLauncher(null)}
+          onScreen={() => openSettingsOnScreen(rowLayout)}
+          onPhoneConnected={() => {
+            setLauncher(null);
+            setPhoneEditing(true);
+            fastSyncUntil.current = Date.now() + 60_000;
+            syncNow.current();
+          }}
+        />
+      )}
+      {phoneEditing && !launcher && (
+        <button onClick={stopPhoneEditing} className="absolute cursor-pointer" style={{ left: '50%', bottom: 4, transform: 'translateX(-50%)', zIndex: 150, backgroundColor: 'rgba(45,44,49,0.92)', border: 'none', borderRadius: 12, padding: '4px 12px', fontFamily: 'Helvetica, Arial, sans-serif', fontSize: 12, fontWeight: 600, color: '#fff', whiteSpace: 'nowrap' }} data-testid="button-stop-phone-editing">
+          Phone is editing · tap to stop
+        </button>
+      )}
+    </>
+  );
 
   // Fetch preferences
   const { data: preferences } = useQuery<KioskPreference[]>({
@@ -239,10 +300,10 @@ export default function Kiosk() {
   const transportRows = settings?.transportRows ?? 2;
 
   // Read commute time to station — 0 means N/A (no filtering)
-  const [commuteMinutes] = useState(() => {
+  const commuteMinutes = useMemo(() => {
     const stored = localStorage.getItem("commuteTimeToStation");
-    return stored !== null ? parseInt(stored, 10) : 0;
-  });
+    return stored !== null ? parseInt(stored, 10) || 0 : 0;
+  }, [configEpoch]);
 
   // Keep only trains the rider can still catch (>= commute time), then the
   // nearest 3 of those. The server now returns a deep list, so frequent
@@ -837,10 +898,11 @@ export default function Kiosk() {
               clock24={settings?.clockFormat === '24hr'}
               weather={{ icon: displayWeather.icon, temperature: displayWeather.temperature, description: displayWeather.description, badge: weatherData?.precipBadge?.text ?? null }}
             />
-            {/* Settings: tap-to-edit for tiles comes later; for now open the settings menu */}
-            <button onClick={() => setLocation('/settings-menu')} className="absolute cursor-pointer" style={{ right: 0, bottom: 0, padding: 6, opacity: 0.5 }} data-testid="button-settings">
+            {/* Settings: asks whether to edit on this screen or on a phone */}
+            <button onClick={() => onGear(false)} className="absolute cursor-pointer" style={{ right: 0, bottom: 0, padding: 6, opacity: 0.5 }} data-testid="button-settings">
               <Settings className="w-5 h-5 text-white" />
             </button>
+            {launcherFor(false)}
           </main>
         </div>
         {isDimmed && (
@@ -878,7 +940,7 @@ export default function Kiosk() {
             </button>
           ) : (
             <button
-              onClick={() => setIsEditMode(true)}
+              onClick={() => onGear(true)}
               className="block p-4 cursor-pointer"
               data-testid="button-enter-edit"
             >
@@ -1099,6 +1161,7 @@ export default function Kiosk() {
             <img src={moovmiiLogoV2} alt="moovmii" style={{ height: 18 }} />
           </div>
         )}
+        {launcherFor(true)}
         </main>
       </div>
 

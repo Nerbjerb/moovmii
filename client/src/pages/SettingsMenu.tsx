@@ -8,6 +8,7 @@ import { getDeviceId } from "@/lib/deviceId";
 import { saveSettings } from "@/lib/localStorageDB";
 import { getScreenDimSettings, saveScreenDimSettings, currentBrightness, formatTime12, TIME_OPTIONS, type ScreenDimSettings } from "@/lib/screenDim";
 import { hasDeviceControls, setDeviceBrightness, openDeviceWifi, shellInfo, fetchLatestShellRelease, canSelfUpdate, requestShellUpdate, type ShellRelease } from "@/lib/shell";
+import { getGearChoice, setGearChoice, type GearChoice } from "@/components/SettingsLauncher";
 import type { KioskSettings } from "@shared/schema";
 
 const font = { fontFamily: "Helvetica, Arial, sans-serif" };
@@ -51,6 +52,7 @@ export default function SettingsMenu() {
   const deviceId = getDeviceId();
 
   const [view, setView] = useState<View>("home");
+  const [gearChoice, setGearChoiceState] = useState<GearChoice>(getGearChoice);
   const [syncState, setSyncState] = useState<"idle" | "checking" | "current" | "updating">("idle");
 
   // User-triggered update check: reload onto the new build if the server is
@@ -275,25 +277,25 @@ export default function SettingsMenu() {
 
           {/* GENERAL: Clock + Weather */}
           {view === "general" && (
-            <div className="flex flex-col gap-[11px] flex-1 justify-center">
+            <div className="flex flex-col gap-[9px] flex-1 justify-center">
               <button
                 onClick={() => setLocation("/clock-settings")}
                 className="flex items-center gap-4 rounded-[8px] hover:opacity-80 transition-opacity"
-                style={{ height: "64px", backgroundColor: "#2D2C31", padding: "0 24px" }}
+                style={{ height: "54px", backgroundColor: "#2D2C31", padding: "0 24px" }}
               >
                 <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: "#ffffff" }}>Clock Settings</span>
               </button>
               <button
                 onClick={() => setLocation("/weather-settings")}
                 className="flex items-center gap-4 rounded-[8px] hover:opacity-80 transition-opacity"
-                style={{ height: "64px", backgroundColor: "#2D2C31", padding: "0 24px" }}
+                style={{ height: "54px", backgroundColor: "#2D2C31", padding: "0 24px" }}
               >
                 <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: "#ffffff" }}>Weather Settings</span>
               </button>
               <button
                 onClick={handleSync}
                 className="flex items-center gap-4 rounded-[8px] hover:opacity-80 transition-opacity"
-                style={{ height: "64px", backgroundColor: "#2D2C31", padding: "0 24px" }}
+                style={{ height: "54px", backgroundColor: "#2D2C31", padding: "0 24px" }}
                 data-testid="button-sync-updates"
               >
                 <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: syncState === "current" ? "#4ade80" : "#ffffff" }}>{syncLabel}</span>
@@ -301,10 +303,22 @@ export default function SettingsMenu() {
               <button
                 onClick={() => setLocation("/pair-device")}
                 className="flex items-center gap-4 rounded-[8px] hover:opacity-80 transition-opacity"
-                style={{ height: "64px", backgroundColor: "#2D2C31", padding: "0 24px" }}
+                style={{ height: "54px", backgroundColor: "#2D2C31", padding: "0 24px" }}
                 data-testid="button-setup-device"
               >
                 <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: "#ffffff" }}>Set up device</span>
+              </button>
+              {/* What the gear button on the display does */}
+              <button
+                onClick={() => { const next = gearChoice === "ask" ? "screen" : gearChoice === "screen" ? "phone" : "ask"; setGearChoice(next); setGearChoiceState(next); }}
+                className="flex items-center justify-between rounded-[8px] hover:opacity-80 transition-opacity"
+                style={{ height: "54px", backgroundColor: "#2D2C31", padding: "0 24px" }}
+                data-testid="button-gear-choice"
+              >
+                <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: "#ffffff" }}>Gear Button Opens</span>
+                <span style={{ ...font, fontSize: "15px", fontWeight: 600, color: "#bbb" }}>
+                  {gearChoice === "ask" ? "Ask Each Time" : gearChoice === "screen" ? "Settings on This Screen" : "Edit on Phone"}
+                </span>
               </button>
             </div>
           )}

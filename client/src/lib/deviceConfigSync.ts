@@ -1,4 +1,9 @@
 import { getDeviceId } from "./deviceId";
+import { getSettings, getPreferences, getFavorites, getTiles } from "./localStorageDB";
+import { getScreenDimSettings, saveScreenDimSettings } from "./screenDim";
+import { getDrivingLocations, saveDrivingLocations } from "./drivingLocations";
+import { hasDeviceControls, shellInfo } from "./shell";
+import type { DeviceExtra } from "@shared/deviceExtra";
 
 // Device config sync (tablet side). When this device is paired, its config is
 // the server's. We mirror the server config into the SAME localStorage keys the
@@ -7,6 +12,17 @@ import { getDeviceId } from "./deviceId";
 // as before — zero change for the existing beta units.
 const TOKEN_KEY = "moovmii_device_token";
 const SYNCED_VERSION_KEY = "moovmii_synced_config_version";
+// Set once this tablet has uploaded its own config for phone editing. From then
+// on the server copy is trustworthy even if the tablet was never paired to an
+// account, so it syncs like a paired one.
+const UPLOADED_KEY = "moovmii_config_uploaded";
+const COMMUTE_KEY = "commuteTimeToStation";
+const PARKING_KEY = "citibike_show_parking";
+
+// True while a phone is editing this tablet (as of the last sync check). The
+// kiosk checks for changes every few seconds while this is on.
+let editActive = false;
+export const isEditActive = () => editActive;
 
 export function getDeviceToken(): string | null {
   try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
@@ -20,7 +36,8 @@ export async function syncDeviceConfig(): Promise<boolean> {
     const stateRes = await fetch("/api/device/state", { headers: { "x-device-token": token } });
     if (!stateRes.ok) return false;
     const state = await stateRes.json();
-    if (!state?.paired) return false;
+    editActive = !!state?.editActive;
+    if (!state?.paired && localStorage.getItem(UPLOADED_KEY) !== "1") return false;
 
     const synced = Number(localStorage.getItem(SYNCED_VERSION_KEY) ?? "-1");
     if (state.configVersion === synced) return false; // already up to date
@@ -55,9 +72,105 @@ export async function syncDeviceConfig(): Promise<boolean> {
     if (tiles.length) localStorage.setItem(`kiosk_tiles_${id}`, JSON.stringify(tiles));
     else localStorage.removeItem(`kiosk_tiles_${id}`);
 
+    applyExtra(cfg.extra);
+
     localStorage.setItem(SYNCED_VERSION_KEY, String(state.configVersion));
     return true;
   } catch {
     return false; // offline / server down → keep the cached localStorage config
   }
+}
+
+// Settings without a server column of their own: each one present in the server
+// copy replaces the tablet's; ones the server has never been given are left alone.
+function applyExtra(extra: DeviceExtra | null | undefined) {
+  if (!extra) return;
+  if (extra.screenDim) saveScreenDimSettings({ ...getScreenDimSettings(), ...extra.screenDim });
+  if (extra.commuteMinutes !== undefined) localStorage.setItem(COMMUTE_KEY, String(extra.commuteMinutes));
+  if (extra.citibikeShowParking !== undefined) localStorage.setItem(PARKING_KEY, String(extra.citibikeShowParking));
+  if (extra.drivingLocations) saveDrivingLocations(extra.drivingLocations);
+}
+
+// Register this tablet if it has no token yet (tablets set up before accounts
+// existed never needed one). Returns null when it can't be done here.
+async function ensureDeviceToken(): Promise<string | null> {
+  const existing = getDeviceToken();
+  if (existing) return existing;
+  const reg = await fetch("/api/devices/register", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ deviceId: getDeviceId() }),
+  }).then((r) => r.json()).catch(() => null);
+  if (reg?.deviceToken) {
+    localStorage.setItem(TOKEN_KEY, reg.deviceToken);
+    return reg.deviceToken;
+  }
+  return null;
+}
+
+export type EditCode = { code: string; expiresAt: string };
+export type EditStartResult = { ok: true; token: string; edit: EditCode } | { ok: false; reason: "offline" | "needs-setup" };
+
+// Start "Edit on phone": make the server match this tablet, then get a code for
+// a phone to enter. Settings changed on the tablet itself live only on the
+// tablet, so they are uploaded first; otherwise the phone would show (and then
+// write back) older values.
+export async function startPhoneEdit(): Promise<EditStartResult> {
+  let token: string | null;
+  try { token = await ensureDeviceToken(); } catch { return { ok: false, reason: "offline" }; }
+  if (!token) return { ok: false, reason: navigator.onLine === false ? "offline" : "needs-setup" };
+  try {
+    await syncDeviceConfig(); // take any phone setup we haven't pulled yet before uploading
+    const id = getDeviceId();
+    const st = getSettings(id);
+    const commute = localStorage.getItem(COMMUTE_KEY);
+    const extra: DeviceExtra = {
+      screenDim: getScreenDimSettings(),
+      commuteMinutes: commute !== null ? parseInt(commute, 10) || 0 : 0,
+      citibikeShowParking: localStorage.getItem(PARKING_KEY) === "true",
+      drivingLocations: getDrivingLocations(id),
+      device: { controls: hasDeviceControls(), app: shellInfo().versionName || "" },
+    };
+    const item = (x: { line: string; stop: string; direction: string }) => ({ line: x.line, stop: x.stop, direction: x.direction });
+    const up = await fetch("/api/device/config", {
+      method: "PUT", headers: { "content-type": "application/json", "x-device-token": token },
+      body: JSON.stringify({
+        settings: { temperatureUnit: st.temperatureUnit, clockFormat: st.clockFormat, transportRows: st.transportRows },
+        extra,
+        favorites: getFavorites(id).map(item),
+        preferences: getPreferences(id).map((p) => ({ row: p.row, ...item(p) })),
+        tiles: getTiles(id).map(item),
+      }),
+    });
+    if (up.status === 401) return { ok: false, reason: "needs-setup" };
+    if (!up.ok) return { ok: false, reason: "offline" };
+    const { configVersion } = await up.json();
+    localStorage.setItem(UPLOADED_KEY, "1");
+    localStorage.setItem(SYNCED_VERSION_KEY, String(configVersion));
+    const edit = await requestEditCode(token);
+    return edit ? { ok: true, token, edit } : { ok: false, reason: "offline" };
+  } catch {
+    return { ok: false, reason: "offline" };
+  }
+}
+
+export async function requestEditCode(token: string): Promise<EditCode | null> {
+  const res = await fetch("/api/device/edit-session", { method: "POST", headers: { "x-device-token": token } }).catch(() => null);
+  if (!res?.ok) return null;
+  const j = await res.json();
+  return j?.code ? { code: j.code, expiresAt: j.expiresAt } : null;
+}
+
+// Has a phone entered the code yet?
+export async function checkEditActive(token: string): Promise<boolean> {
+  const st = await fetch("/api/device/state", { headers: { "x-device-token": token } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  editActive = !!st?.editActive;
+  return editActive;
+}
+
+// Stop phone editing from the tablet: every code and phone pass stops working.
+export async function endPhoneEdit(): Promise<void> {
+  const token = getDeviceToken();
+  editActive = false;
+  if (!token) return;
+  await fetch("/api/device/edit-session", { method: "DELETE", headers: { "x-device-token": token } }).catch(() => {});
 }

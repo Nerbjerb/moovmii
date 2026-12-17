@@ -3,14 +3,33 @@
 // Tablet requests use requireDevice (device token, X-Device-Token header).
 import type { Express, Request, Response, NextFunction } from "express";
 import crypto from "crypto";
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
-import { db } from "./db";
+import { and, eq, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { db, pool } from "./db";
 import { requireAuth } from "./auth";
 import {
   devices, pairingCodes,
-  deviceSettings, deviceOnboarding, deviceFavorites, devicePreferences, deviceTiles,
+  deviceSettings, deviceOnboarding, deviceFavorites, devicePreferences, deviceTiles, deviceEditSessions,
 } from "@shared/authSchema";
 import { MAX_TRANSIT_TILES } from "@shared/tileLayout";
+import { sanitizeExtra } from "@shared/deviceExtra";
+
+// Database changes for editing on a phone (same statements as
+// migrations/0004_phone_edit.sql). Additive and safe to repeat, so the server
+// applies them at startup and a deploy never runs ahead of the database.
+export async function ensurePhoneEditSchema() {
+  await pool.query(`ALTER TABLE device_settings ADD COLUMN IF NOT EXISTS extra jsonb`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS device_edit_sessions (
+    id varchar PRIMARY KEY DEFAULT gen_random_uuid(),
+    device_id varchar NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    code varchar NOT NULL UNIQUE,
+    code_expires_at timestamptz NOT NULL,
+    token_hash text UNIQUE,
+    token_expires_at timestamptz,
+    last_seen_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now()
+  )`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS device_edit_sessions_device_idx ON device_edit_sessions (device_id)`);
+}
 
 // Full config for a device (by internal uuid). Shape mirrors the kiosk's needs.
 async function loadDeviceConfig(deviceUuid: string) {
@@ -34,6 +53,7 @@ async function loadDeviceConfig(deviceUuid: string) {
     settings: settings
       ? { temperatureUnit: settings.temperatureUnit, clockFormat: settings.clockFormat, transportRows: settings.transportRows }
       : null,
+    extra: (settings?.extra ?? {}) as Record<string, unknown>,
     onboarding: onboarding
       ? { locationType: onboarding.locationType, otherLabel: onboarding.otherLabel, address: onboarding.address, lat: onboarding.lat, lon: onboarding.lon, modes: onboarding.modes, completedAt: onboarding.completedAt }
       : null,
@@ -64,6 +84,138 @@ export async function requireDevice(req: Request, res: Response, next: NextFunct
 const genCode = () => String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
 const genDeviceToken = () => crypto.randomBytes(32).toString("base64url");
 const PAIR_TTL_MS = 10 * 60 * 1000;
+
+
+// ---- Edit on phone: tokens, presence, guess limiting ----
+const EDIT_TOKEN_TTL_MS = 2 * 60 * 60 * 1000; // an edit pass works for 2 hours
+const EDIT_PRESENCE_MS = 45 * 1000;           // phone counts as "editing now" if seen this recently
+const hashToken = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
+
+declare global {
+  namespace Express {
+    interface Request {
+      editDeviceId?: string;  // set by requireEdit: the device this phone may edit
+      editSessionId?: string;
+    }
+  }
+}
+
+// Phone auth for editing: a token obtained by entering the tablet's code.
+async function requireEdit(req: Request, res: Response, next: NextFunction) {
+  try {
+    const token = (req.header("x-edit-token") || "").trim();
+    if (!token) return res.status(401).json({ error: "Missing edit token" });
+    const [row] = await db.select().from(deviceEditSessions)
+      .where(and(eq(deviceEditSessions.tokenHash, hashToken(token)), gt(deviceEditSessions.tokenExpiresAt, new Date()))).limit(1);
+    if (!row) return res.status(401).json({ error: "This editing session has ended" });
+    req.editDeviceId = row.deviceId;
+    req.editSessionId = row.id;
+    db.update(deviceEditSessions).set({ lastSeenAt: new Date() }).where(eq(deviceEditSessions.id, row.id)).catch(() => {});
+    next();
+  } catch (e) {
+    console.error("[edit-auth] error:", e);
+    res.status(500).json({ error: "Edit auth failed" });
+  }
+}
+
+const clientIp = (req: Request) => String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.ip || "unknown";
+const claimFails = new Map<string, { count: number; resetAt: number }>();
+const CLAIM_MAX_FAILS = 10;
+const CLAIM_WINDOW_MS = 10 * 60 * 1000;
+function claimBlocked(ip: string) {
+  const f = claimFails.get(ip);
+  if (f && f.resetAt < Date.now()) { claimFails.delete(ip); return false; }
+  return !!f && f.count >= CLAIM_MAX_FAILS;
+}
+function claimFailed(ip: string) {
+  if (claimFails.size > 5000) claimFails.clear();
+  const f = claimFails.get(ip);
+  if (!f || f.resetAt < Date.now()) claimFails.set(ip, { count: 1, resetAt: Date.now() + CLAIM_WINDOW_MS });
+  else f.count++;
+}
+
+// Partial config write shared by the account route, the tablet's own upload and
+// phone editing. settings/extra/onboarding merge (only provided fields change);
+// favorites/preferences/tiles replace the whole list. Values are validated here
+// because phone editing accepts them from anyone holding the tablet's code.
+const isStr = (v: unknown, max: number) => typeof v === "string" && v.length > 0 && v.length <= max;
+const validItem = (t: any) => t && isStr(t.line, 80) && isStr(t.stop, 800) && isStr(t.direction, 120);
+async function writeDeviceConfig(deviceUuid: string, body: any, opts: { fromTablet?: boolean } = {}) {
+  const { name, settings, extra, onboarding, favorites, preferences, tiles } = body || {};
+  await db.transaction(async (tx) => {
+    if (name !== undefined) {
+      await tx.update(devices).set({ name: String(name ?? "").trim().slice(0, 60) || null }).where(eq(devices.id, deviceUuid));
+    }
+    const set: Record<string, any> = {};
+    if (settings && typeof settings === "object") {
+      if (["fahrenheit", "celsius"].includes(settings.temperatureUnit)) set.temperatureUnit = settings.temperatureUnit;
+      if (["12hr", "24hr"].includes(settings.clockFormat)) set.clockFormat = settings.clockFormat;
+      if ([2, 3, 4].includes(settings.transportRows)) set.transportRows = settings.transportRows;
+    }
+    if (extra && typeof extra === "object") {
+      const clean = sanitizeExtra(extra, !!opts.fromTablet);
+      if (Object.keys(clean).length) {
+        const [cur] = await tx.select({ extra: deviceSettings.extra }).from(deviceSettings).where(eq(deviceSettings.deviceId, deviceUuid)).limit(1);
+        set.extra = { ...(cur?.extra ?? {}), ...clean };
+      }
+    }
+    if (Object.keys(set).length) {
+      await tx.insert(deviceSettings).values({ deviceId: deviceUuid, ...set })
+        .onConflictDoUpdate({ target: deviceSettings.deviceId, set: { ...set, updatedAt: new Date() } });
+    }
+    if (onboarding && typeof onboarding === "object") {
+      const ob: Record<string, any> = {};
+      for (const k of ["locationType", "otherLabel", "address", "lat", "lon", "modes"] as const) {
+        if (onboarding[k] !== undefined) ob[k] = onboarding[k];
+      }
+      if (onboarding.completedAt !== undefined) ob.completedAt = onboarding.completedAt ? new Date(onboarding.completedAt) : null;
+      if (Object.keys(ob).length) {
+        await tx.insert(deviceOnboarding).values({ deviceId: deviceUuid, ...ob })
+          .onConflictDoUpdate({ target: deviceOnboarding.deviceId, set: { ...ob, updatedAt: new Date() } });
+      }
+    }
+    if (Array.isArray(favorites)) {
+      await tx.delete(deviceFavorites).where(eq(deviceFavorites.deviceId, deviceUuid));
+      // The pool is unique per line + stop + direction
+      const seen = new Set<string>();
+      const kept = favorites.filter(validItem).filter((f: any) => {
+        const k = `${f.line}|${f.stop}|${f.direction}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      if (kept.length) {
+        await tx.insert(deviceFavorites).values(kept.map((f: any, i: number) => ({
+          deviceId: deviceUuid, line: f.line, stop: f.stop, direction: f.direction, position: i,
+        })));
+      }
+    }
+    if (Array.isArray(preferences)) {
+      await tx.delete(devicePreferences).where(eq(devicePreferences.deviceId, deviceUuid));
+      const rows = new Set<number>();
+      const kept = preferences.filter(validItem).filter((p: any) => {
+        if (!Number.isInteger(p.row) || rows.has(p.row)) return false;
+        rows.add(p.row);
+        return true;
+      });
+      if (kept.length) {
+        await tx.insert(devicePreferences).values(kept.map((p: any) => ({
+          deviceId: deviceUuid, row: p.row, line: p.line, stop: p.stop, direction: p.direction,
+        })));
+      }
+    }
+    if (Array.isArray(tiles)) {
+      await tx.delete(deviceTiles).where(eq(deviceTiles.deviceId, deviceUuid));
+      const kept = tiles.filter(validItem).slice(0, MAX_TRANSIT_TILES);
+      if (kept.length) {
+        await tx.insert(deviceTiles).values(kept.map((t: any, i: number) => ({
+          deviceId: deviceUuid, position: i, line: t.line, stop: t.stop, direction: t.direction,
+        })));
+      }
+    }
+    await tx.update(devices).set({ configVersion: sql`${devices.configVersion} + 1` }).where(eq(devices.id, deviceUuid));
+  });
+}
 
 export function registerAccountRoutes(app: Express) {
   // ---- Phone (Supabase-authenticated) ----
@@ -163,12 +315,23 @@ export function registerAccountRoutes(app: Express) {
 
   // Poll ownership + config version (device-token auth). The tablet waits here
   // until it's claimed, then re-fetches config whenever configVersion changes.
-  app.get("/api/device/state", requireDevice, (req, res) => {
+  // editActive: a phone holding an edit token has been seen in the last 45s.
+  app.get("/api/device/state", requireDevice, async (req, res) => {
+    let editActive = false;
+    try {
+      const [live] = await db.select({ id: deviceEditSessions.id }).from(deviceEditSessions)
+        .where(and(
+          eq(deviceEditSessions.deviceId, req.device!.id), isNotNull(deviceEditSessions.tokenHash),
+          gt(deviceEditSessions.tokenExpiresAt, new Date()), gt(deviceEditSessions.lastSeenAt, new Date(Date.now() - EDIT_PRESENCE_MS)),
+        )).limit(1);
+      editActive = !!live;
+    } catch {}
     res.json({
       deviceId: req.device!.deviceId,
       name: req.device!.name,
       paired: !!req.device!.accountId,
       configVersion: req.device!.configVersion,
+      editActive,
     });
   });
 
@@ -195,70 +358,120 @@ export function registerAccountRoutes(app: Express) {
     res.json(await loadDeviceConfig(dev.id));
   });
 
-  // Partial write: any of { name, settings, onboarding, favorites, preferences, tiles }.
-  // settings/onboarding merge (only provided fields change); favorites/preferences/
-  // tiles replace the whole list. Bumps configVersion so the tablet re-fetches.
+  // Partial write: any of { name, settings, extra, onboarding, favorites, preferences, tiles }.
+  // See writeDeviceConfig. Bumps configVersion so the tablet re-fetches.
   app.put("/api/devices/:id/config", requireAuth, async (req, res) => {
     const dev = await ownedDevice(req, res);
     if (!dev) return;
-    const { name, settings, onboarding, favorites, preferences, tiles } = req.body || {};
     try {
-      await db.transaction(async (tx) => {
-        if (name !== undefined) {
-          await tx.update(devices).set({ name: String(name).trim() || null }).where(eq(devices.id, dev.id));
-        }
-        if (settings && typeof settings === "object") {
-          const set: Record<string, any> = {};
-          for (const k of ["temperatureUnit", "clockFormat", "transportRows"] as const) {
-            if (settings[k] !== undefined) set[k] = settings[k];
-          }
-          if (Object.keys(set).length) {
-            await tx.insert(deviceSettings).values({ deviceId: dev.id, ...set })
-              .onConflictDoUpdate({ target: deviceSettings.deviceId, set: { ...set, updatedAt: new Date() } });
-          }
-        }
-        if (onboarding && typeof onboarding === "object") {
-          const set: Record<string, any> = {};
-          for (const k of ["locationType", "otherLabel", "address", "lat", "lon", "modes"] as const) {
-            if (onboarding[k] !== undefined) set[k] = onboarding[k];
-          }
-          if (onboarding.completedAt !== undefined) set.completedAt = onboarding.completedAt ? new Date(onboarding.completedAt) : null;
-          if (Object.keys(set).length) {
-            await tx.insert(deviceOnboarding).values({ deviceId: dev.id, ...set })
-              .onConflictDoUpdate({ target: deviceOnboarding.deviceId, set: { ...set, updatedAt: new Date() } });
-          }
-        }
-        if (Array.isArray(favorites)) {
-          await tx.delete(deviceFavorites).where(eq(deviceFavorites.deviceId, dev.id));
-          if (favorites.length) {
-            await tx.insert(deviceFavorites).values(favorites.map((f: any, i: number) => ({
-              deviceId: dev.id, line: f.line, stop: f.stop, direction: f.direction, position: f.position ?? i,
-            })));
-          }
-        }
-        if (Array.isArray(preferences)) {
-          await tx.delete(devicePreferences).where(eq(devicePreferences.deviceId, dev.id));
-          if (preferences.length) {
-            await tx.insert(devicePreferences).values(preferences.map((p: any) => ({
-              deviceId: dev.id, row: p.row, line: p.line, stop: p.stop, direction: p.direction,
-            })));
-          }
-        }
-        if (Array.isArray(tiles)) {
-          await tx.delete(deviceTiles).where(eq(deviceTiles.deviceId, dev.id));
-          const kept = tiles.slice(0, MAX_TRANSIT_TILES);
-          if (kept.length) {
-            await tx.insert(deviceTiles).values(kept.map((t: any, i: number) => ({
-              deviceId: dev.id, position: i, line: t.line, stop: t.stop, direction: t.direction,
-            })));
-          }
-        }
-        await tx.update(devices).set({ configVersion: sql`${devices.configVersion} + 1` }).where(eq(devices.id, dev.id));
-      });
+      await writeDeviceConfig(dev.id, req.body);
       res.json(await loadDeviceConfig(dev.id));
     } catch (e) {
       console.error("[config put] error:", e);
       res.status(500).json({ error: "Save failed" });
     }
+  });
+
+  // ---- Edit on phone ----
+  // The tablet uploads what it currently shows, then displays a short code + QR.
+  // A phone that enters the code gets a temporary token for this one tablet
+  // (no account), and edits its config through /api/edit/*.
+
+  // Tablet uploads its own config (device-token auth) so the server matches the
+  // screen before a phone starts editing: settings changed on the tablet itself
+  // are only stored on the tablet until this runs.
+  app.put("/api/device/config", requireDevice, async (req, res) => {
+    try {
+      const { settings, extra, favorites, preferences, tiles } = req.body || {};
+      await writeDeviceConfig(req.device!.id, { settings, extra, favorites, preferences, tiles }, { fromTablet: true });
+      const [dev] = await db.select({ v: devices.configVersion }).from(devices).where(eq(devices.id, req.device!.id)).limit(1);
+      res.json({ configVersion: dev?.v ?? 0 });
+    } catch (e) {
+      console.error("[device config put] error:", e);
+      res.status(500).json({ error: "Save failed" });
+    }
+  });
+
+  // Tablet asks for an edit code to display. One unclaimed code per device.
+  app.post("/api/device/edit-session", requireDevice, async (req, res) => {
+    const now = new Date();
+    // Drop this device's unclaimed codes, and anything fully expired.
+    await db.delete(deviceEditSessions).where(and(eq(deviceEditSessions.deviceId, req.device!.id), isNull(deviceEditSessions.tokenHash)));
+    await db.delete(deviceEditSessions).where(and(
+      lt(deviceEditSessions.codeExpiresAt, now),
+      or(isNull(deviceEditSessions.tokenExpiresAt), lt(deviceEditSessions.tokenExpiresAt, now)),
+    ));
+    for (let i = 0; i < 6; i++) {
+      const code = genCode();
+      const expiresAt = new Date(Date.now() + PAIR_TTL_MS);
+      try {
+        await db.insert(deviceEditSessions).values({ code, deviceId: req.device!.id, codeExpiresAt: expiresAt });
+        return res.json({ code, expiresAt });
+      } catch { /* code already in use; try another */ }
+    }
+    res.status(500).json({ error: "Could not create a code" });
+  });
+
+  // Tablet ends phone editing (every code and token for this device).
+  app.delete("/api/device/edit-session", requireDevice, async (req, res) => {
+    await db.delete(deviceEditSessions).where(eq(deviceEditSessions.deviceId, req.device!.id));
+    res.json({ ended: true });
+  });
+
+  // Phone trades a code for an edit token. Codes are 6 digits, so wrong guesses
+  // are limited per address.
+  app.post("/api/edit/claim", async (req, res) => {
+    const ip = clientIp(req);
+    if (claimBlocked(ip)) return res.status(429).json({ error: "Too many tries. Wait a few minutes and try again." });
+    const code = String(req.body?.code || "").replace(/\D/g, "");
+    if (code.length !== 6) { claimFailed(ip); return res.status(400).json({ error: "Enter the 6-digit code shown on the tablet" }); }
+    try {
+      const token = genDeviceToken();
+      const [row] = await db.select().from(deviceEditSessions)
+        .where(and(eq(deviceEditSessions.code, code), isNull(deviceEditSessions.tokenHash), gt(deviceEditSessions.codeExpiresAt, new Date()))).limit(1);
+      if (!row) { claimFailed(ip); return res.status(400).json({ error: "That code is not valid or has expired. Check the tablet for a new one." }); }
+      // Claim it only if still unclaimed; the code is retired so it can be reused later.
+      const claimed = await db.update(deviceEditSessions)
+        .set({ tokenHash: hashToken(token), tokenExpiresAt: new Date(Date.now() + EDIT_TOKEN_TTL_MS), lastSeenAt: new Date(), code: `used-${row.id}` })
+        .where(and(eq(deviceEditSessions.id, row.id), isNull(deviceEditSessions.tokenHash)))
+        .returning({ id: deviceEditSessions.id });
+      if (!claimed[0]) { claimFailed(ip); return res.status(400).json({ error: "That code was already used. Check the tablet for a new one." }); }
+      res.json({ token });
+    } catch (e) {
+      console.error("[edit claim] error:", e);
+      res.status(500).json({ error: "Could not start editing" });
+    }
+  });
+
+  // Keeps the "phone is editing" marker alive while the editor page is open.
+  app.get("/api/edit/ping", requireEdit, (_req, res) => res.json({ ok: true }));
+
+  app.get("/api/edit/config", requireEdit, async (req, res) => {
+    res.json(await loadDeviceConfig(req.editDeviceId!));
+  });
+
+  // Phone saves a change. Same partial-write rules as the account route, limited
+  // to what the editor offers; tiles keep the display's 2-item minimum.
+  app.put("/api/edit/config", requireEdit, async (req, res) => {
+    const { name, settings, extra, tiles, onboarding } = req.body || {};
+    if (tiles !== undefined && (!Array.isArray(tiles) || tiles.length < 2 || tiles.length > MAX_TRANSIT_TILES)) {
+      return res.status(400).json({ error: `The display needs between 2 and ${MAX_TRANSIT_TILES} items` });
+    }
+    const place = onboarding && typeof onboarding === "object"
+      ? { locationType: onboarding.locationType, otherLabel: onboarding.otherLabel, address: onboarding.address, lat: onboarding.lat, lon: onboarding.lon }
+      : undefined;
+    try {
+      await writeDeviceConfig(req.editDeviceId!, { name, settings, extra, tiles, onboarding: place });
+      res.json(await loadDeviceConfig(req.editDeviceId!));
+    } catch (e) {
+      console.error("[edit config put] error:", e);
+      res.status(500).json({ error: "Save failed" });
+    }
+  });
+
+  // Phone is done: its token stops working.
+  app.delete("/api/edit/session", requireEdit, async (req, res) => {
+    await db.delete(deviceEditSessions).where(eq(deviceEditSessions.id, req.editSessionId!));
+    res.json({ ended: true });
   });
 }

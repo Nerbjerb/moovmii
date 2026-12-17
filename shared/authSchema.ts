@@ -64,6 +64,9 @@ export const deviceSettings = pgTable("device_settings", {
   temperatureUnit: text("temperature_unit").notNull().default("fahrenheit"),
   clockFormat: text("clock_format").notNull().default("12hr"),
   transportRows: integer("transport_rows").notNull().default(2),
+  // Settings without a column of their own (dimming, brightness, travel time,
+  // Citi Bike parking, driving places). Shape: DeviceExtra in shared/deviceExtra.ts.
+  extra: jsonb("extra").$type<Record<string, unknown>>(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -117,6 +120,20 @@ export const deviceTiles = pgTable("device_tiles", {
 }, (t) => ({
   deviceTilePosUnique: uniqueIndex("device_tiles_position_unique").on(t.deviceId, t.position),
 }));
+
+// Edit on phone: the tablet shows a short code (and QR); whoever enters it gets
+// a temporary token that can change this one device's settings. No account.
+// Only a hash of the token is stored.
+export const deviceEditSessions = pgTable("device_edit_sessions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  deviceId: varchar("device_id").notNull().references(() => devices.id, { onDelete: "cascade" }),
+  code: varchar("code").notNull().unique(),
+  codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }).notNull(),
+  tokenHash: text("token_hash").unique(),
+  tokenExpiresAt: timestamp("token_expires_at", { withTimezone: true }),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 // Convenience row types
 export type Account = typeof accounts.$inferSelect;

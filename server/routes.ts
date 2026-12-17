@@ -7,7 +7,7 @@ import { mapOWMCodeToIcon } from "@shared/weatherIconMapper";
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
 import { feedUrls, lineToFeedGroup, getSameColorLines, getStopId, getFeedUrlsForLines, njtStationCodeMap } from "@shared/stopMetadata";
 import { insertKioskPreferenceSchema, insertKioskSettingsSchema } from "@shared/schema";
-import { registerAccountRoutes } from "./accountsRoutes";
+import { registerAccountRoutes, ensurePhoneEditSchema } from "./accountsRoutes";
 
 // Per weather location: whether today's rain / snow has already begun. In
 // memory only, so it resets if the server restarts mid-day.
@@ -18,6 +18,8 @@ const FORECAST_TTL_MS = 10 * 60 * 1000;
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Account / device / pairing routes (phone + tablet)
+  // Database additions for editing on a phone; failure only affects that feature
+  await ensurePhoneEditSchema().catch((e) => console.error("[schema] phone edit setup failed:", e));
   registerAccountRoutes(app);
 
   // Weather API route - current conditions and 3-hour forecast for the calling

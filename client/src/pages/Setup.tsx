@@ -134,25 +134,39 @@ const pathAdapter = (): ModeAdapter => ({
 });
 const ADAPTERS: Record<string, () => ModeAdapter> = { subway: subwayAdapter, path: pathAdapter };
 
+// Add mode: the phone settings editor (pages/Edit.tsx) reuses one transit mode's
+// picker screens to add items to an existing display. Nothing is loaded or
+// saved here; the picked items are handed back to the host.
+export type SetupAddHost = {
+  mode: "subway" | "path" | "citibike" | "nycbus";
+  coords: { lat: number; lon: number } | null;
+  onDone: (items: { line: string; stop: string; direction: string }[]) => void;
+  onCancel: () => void;
+};
+
 export default function Setup() {
+  return <SetupFlow />;
+}
+
+export function SetupFlow({ add }: { add?: SetupAddHost }) {
   const params = useParams();
   const deviceUuid = (params as Record<string, string>).id;
 
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(!!add);
   const [notFound, setNotFound] = useState(false);
-  const [step, setStep] = useState<Step>("location");
+  const [step, setStep] = useState<Step>(add ? "subway" : "location");
   const [saving, setSaving] = useState(false);
 
   const [locationType, setLocationType] = useState("");
   const [otherLabel, setOtherLabel] = useState("");
   const [address, setAddress] = useState("");
-  const [coords, setCoords] = useState<{ lat: number; lon: number } | null>(null);
+  const [coords, setCoords] = useState<{ lat: number; lon: number } | null>(add?.coords ?? null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [modes, setModes] = useState<string[]>([]);
+  const [modes, setModes] = useState<string[]>(add ? [add.mode] : []);
 
   // Per-mode config (subway, PATH, …)
   const [modeStep, setModeStep] = useState(0); // index into the selected config-capable modes
-  const [subPhase, setSubPhase] = useState<SubPhase>("suggest");
+  const [subPhase, setSubPhase] = useState<SubPhase>(add && !add.coords ? "lines" : "suggest");
   const [selectedLines, setSelectedLines] = useState<string[]>([]);
   const [lineStep, setLineStep] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null); // stopId
@@ -250,6 +264,7 @@ export default function Setup() {
     });
 
   useEffect(() => {
+    if (add) return;
     apiFetch(`/api/devices/${deviceUuid}/config`)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((c) => {
@@ -297,8 +312,13 @@ export default function Setup() {
   const modeSnapshots = useRef<Record<number, string[]>>({});
   useEffect(() => { modeSnapshots.current[modeStep] = selectedLines; }, [modeStep, selectedLines]);
 
+  // Add mode keeps its own back stack instead of browser history: its host page
+  // stays on one address, and leftover history entries would trap the Back button.
+  const addStack = useRef<string[]>([]);
+
   // Tag the entry we arrived on so Back from step 1 restores "location".
   useEffect(() => {
+    if (add) return;
     window.history.replaceState({ ...window.history.state, setupNav: "location" }, "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -306,29 +326,35 @@ export default function Setup() {
   // Push a new history entry on each forward move (skip moves caused by a pop).
   useEffect(() => {
     if (prevNavKey.current === navKey) return;
+    const from = prevNavKey.current;
     prevNavKey.current = navKey;
     if (popping.current) { popping.current = false; return; }
+    if (add) { addStack.current.push(from); return; }
     window.history.pushState({ ...window.history.state, setupNav: navKey }, "");
   }, [navKey]);
 
   // Restore the step a history entry points at when Back/Forward is pressed.
+  const restoreNav = (key: string) => {
+    popping.current = true;
+    setExpanded(null);
+    if (key.startsWith("subway:")) {
+      const [, ms, sp, ls] = key.split(":");
+      const m = Number(ms) || 0;
+      setStep("subway");
+      setModeStep(m);
+      setSubPhase(sp as SubPhase);
+      setSelectedLines(modeSnapshots.current[m] || []);
+      if (sp === "stations") setLineStep(Number(ls) || 0);
+    } else {
+      setStep(key as Step);
+    }
+  };
   useEffect(() => {
+    if (add) return;
     const onPop = (e: PopStateEvent) => {
       const key: string | undefined = e.state?.setupNav;
       if (!key) return; // popped out of the flow → let the router navigate away
-      popping.current = true;
-      setExpanded(null);
-      if (key.startsWith("subway:")) {
-        const [, ms, sp, ls] = key.split(":");
-        const m = Number(ms) || 0;
-        setStep("subway");
-        setModeStep(m);
-        setSubPhase(sp as SubPhase);
-        setSelectedLines(modeSnapshots.current[m] || []);
-        if (sp === "stations") setLineStep(Number(ls) || 0);
-      } else {
-        setStep(key as Step);
-      }
+      restoreNav(key);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -368,6 +394,7 @@ export default function Setup() {
   };
   // Finish the current mode: advance to the next selected mode, or complete setup.
   const advanceMode = () => {
+    if (add) { add.onDone(buildTileDrafts().map(({ line, stop, direction }) => ({ line, stop, direction }))); return; }
     if (modeStep < activeModes.length - 1) {
       setModeStep(modeStep + 1);
       startMode(coords);
@@ -524,7 +551,7 @@ export default function Setup() {
       </div>
 
       {/* Domino's-style 2D chevron tracker: equal widths, white = current+completed */}
-      {step === "subway" && configModes.length > 0 && (
+      {!add && step === "subway" && configModes.length > 0 && (
         <div style={{ padding: "8px 16px 0" }}>
           <div style={{ display: "flex", alignItems: "stretch", gap: "3px", height: "26px" }}>
             {configModes.map((id, i) => {
@@ -901,7 +928,7 @@ export default function Setup() {
 
         {step !== "done" && (
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "16px" }}>
-            <button onClick={back} style={{ ...font, visibility: step === "location" ? "hidden" : "visible", background: "none", border: "none", color: "#9a9a9a", fontSize: "16px", fontWeight: 600, cursor: "pointer", padding: "10px 4px" }}>Back</button>
+            <button onClick={back} style={{ ...font, visibility: !add && step === "location" ? "hidden" : "visible", background: "none", border: "none", color: "#9a9a9a", fontSize: "16px", fontWeight: 600, cursor: "pointer", padding: "10px 4px" }}>Back</button>
             <NextButton disabled={nextDisabled()} label={nextLabel()} onClick={next} />
           </div>
         )}
@@ -912,6 +939,11 @@ export default function Setup() {
   // Go back through the browser history so the in-app Back and the phone's
   // hardware/browser Back behave identically (popstate restores the prior step).
   function back() {
+    if (add) {
+      const key = addStack.current.pop();
+      if (key) restoreNav(key); else add.onCancel();
+      return;
+    }
     window.history.back();
   }
   function next() {
@@ -937,6 +969,13 @@ export default function Setup() {
   }
   function nextLabel() {
     // The last mode leads to the arrange step, which is the one that finishes.
+    if (add && step === "subway") {
+      // "Add" on the screens whose Next hands the picked items back
+      const last = BESPOKE.includes(activeMode)
+        ? (subPhase === "suggest" && !addOther) || subPhase === "stations"
+        : (subPhase === "suggest" && !addOther) || (subPhase === "stations" && lineStep >= selectedLines.length - 1);
+      return last ? "Add" : "Next";
+    }
     return step === "arrange" ? "Finish" : "Next";
   }
   function nextDisabled() {
