@@ -898,6 +898,10 @@ export default function Kiosk() {
               clock24={settings?.clockFormat === '24hr'}
               weather={{ icon: displayWeather.icon, temperature: displayWeather.temperature, description: displayWeather.description, badge: weatherData?.precipBadge?.text ?? null }}
             />
+            {/* moovmii logo, bottom center in the strip below the last tile row */}
+            <div className="absolute pointer-events-none" style={{ left: '50%', bottom: 6, transform: 'translateX(-50%)', lineHeight: 0 }} data-testid="tile-logo">
+              <img src={moovmiiLogoV2} alt="moovmii" style={{ height: 14 }} />
+            </div>
             {/* Settings: asks whether to edit on this screen or on a phone */}
             <button onClick={() => onGear(false)} className="absolute cursor-pointer" style={{ right: 0, bottom: 0, padding: 6, opacity: 0.5 }} data-testid="button-settings">
               <Settings className="w-5 h-5 text-white" />
