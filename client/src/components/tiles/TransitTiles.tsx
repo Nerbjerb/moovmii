@@ -34,6 +34,31 @@ export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) 
   const alert = (i: number) => alertLines.includes(lineAt(i));
   const box = { position: "relative" as const, width: spanWidth(span), height: CARD_H };
 
+  // 1-tile trains (subway, PATH, ferry): no borough or terminal. The next train
+  // is large enough to read across a room; the two after it sit on the right.
+  // Buses keep the layout below, since their destination is the only thing that
+  // says which way the bus is going.
+  if (span === 1 && !isBus) {
+    return (
+      <div style={box}>
+        <div style={card(0, 246)} />
+        {vertical(direction)}
+        <Bullet line={lineAt(0)} x={28} y={17} size={44} alert={alert(0)} />
+        <div style={{ position: "absolute", left: 82, top: 11, display: "flex", alignItems: "baseline", gap: 4, fontFamily: font, color: "#fff", lineHeight: 1.15, whiteSpace: "nowrap" }}>
+          <span style={{ fontSize: 46, fontWeight: 700 }}>{mins(arrivalMinutes[0])}</span>
+          <span style={{ fontSize: 13, color: "#cfcfcf" }}>min</span>
+        </div>
+        {[1, 2].map((i) => arrivalMinutes[i] !== undefined && (
+          <div key={i}>
+            <Bullet line={lineAt(i)} x={172} y={15 + (i - 1) * 28} size={18} alert={alert(i)} />
+            <Text x={196} y={12 + (i - 1) * 28} size={20} bold maxWidth={26}>{mins(arrivalMinutes[i])}</Text>
+            <span style={{ position: "absolute", left: 223, top: 21 + (i - 1) * 28, fontFamily: font, fontSize: 10, color: "#cfcfcf", lineHeight: 1.15 }}>min</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   if (span === 1) {
     return (
       <div style={box}>
