@@ -627,11 +627,11 @@ function AddressField({ label, hint, value, placeholder, onPick, geocode = true,
 // ---- small pieces ----
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <div style={{ ...font, minHeight: "100svh", backgroundColor: "#0b0b0b", color: "#fff", display: "flex", flexDirection: "column" }}>
-      <div style={{ display: "flex", justifyContent: "center", paddingTop: "18px" }}>
+    <div style={{ ...font, height: "100dvh", overflowY: "auto", WebkitOverflowScrolling: "touch", backgroundColor: "#0b0b0b", color: "#fff", display: "flex", flexDirection: "column" }} data-testid="edit-shell">
+      <div style={{ display: "flex", justifyContent: "center", paddingTop: "18px", flexShrink: 0 }}>
         <img src={moovmiiLogo} alt="moovmii" style={{ height: "20px", width: "auto" }} />
       </div>
-      <div style={{ flex: 1, display: "flex", flexDirection: "column", padding: "0 20px 22px", width: "100%", maxWidth: "520px", margin: "0 auto", boxSizing: "border-box" }}>{children}</div>
+      <div style={{ flex: "1 0 auto", display: "flex", flexDirection: "column", padding: "0 20px calc(22px + env(safe-area-inset-bottom))", width: "100%", maxWidth: "520px", margin: "0 auto", boxSizing: "border-box" }}>{children}</div>
     </div>
   );
 }
