@@ -24,6 +24,7 @@ import PairDevice from "@/pages/PairDevice";
 import Pair from "@/pages/Pair";
 import Setup from "@/pages/Setup";
 import Edit from "@/pages/Edit";
+import DisplayItems from "@/pages/DisplayItems";
 import TilesPreview from "@/pages/TilesPreview";
 
 function Router() {
@@ -49,6 +50,7 @@ function Router() {
       <Route path="/pair" component={Pair} />
       <Route path="/setup/:id" component={Setup} />
       <Route path="/edit" component={Edit} />
+      <Route path="/display-items" component={DisplayItems} />
       <Route path="/tiles-preview" component={TilesPreview} />
     </Switch>
   );

@@ -1,11 +1,11 @@
 import { useState, useEffect, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { ArrowLeft, Wifi, Monitor, Train, Bus, Ship, Car, Bike, Square, Home } from "lucide-react";
+import { ArrowLeft, Wifi, Monitor, Train, Bus, Ship, Car, Bike, Square, Home, LayoutGrid } from "lucide-react";
 import { queryClient } from "@/lib/queryClient";
 import moovmiiLogoV2 from "@assets/moovmii logo v2 (White).png";
 import { getDeviceId } from "@/lib/deviceId";
-import { saveSettings } from "@/lib/localStorageDB";
+import { saveSettings, getTiles } from "@/lib/localStorageDB";
 import { getScreenDimSettings, saveScreenDimSettings, currentBrightness, formatTime12, TIME_OPTIONS, type ScreenDimSettings } from "@/lib/screenDim";
 import { hasDeviceControls, setDeviceBrightness, openDeviceWifi, shellInfo, fetchLatestShellRelease, canSelfUpdate, requestShellUpdate, type ShellRelease } from "@/lib/shell";
 import { getGearChoice, setGearChoice, type GearChoice } from "@/components/SettingsLauncher";
@@ -520,6 +520,17 @@ export default function SettingsMenu() {
                   <span style={{ ...font, fontSize: "14px", fontWeight: 600, color: "#ffffff" }}>{label}</span>
                 </button>
               ))}
+              {getTiles(deviceId).length > 0 && (
+                <button
+                  onClick={() => setLocation("/display-items")}
+                  className="flex flex-col items-center justify-center gap-2 rounded-[10px] hover:opacity-80 transition-opacity"
+                  style={{ backgroundColor: "#2D2C31", border: "none", cursor: "pointer" }}
+                  data-testid="button-display-items"
+                >
+                  <LayoutGrid className="w-7 h-7 text-white" />
+                  <span style={{ ...font, fontSize: "14px", fontWeight: 600, color: "#ffffff" }}>Tile Sizes & Order</span>
+                </button>
+              )}
             </div>
           )}
           <div className="absolute bottom-[5px] right-[5px]">

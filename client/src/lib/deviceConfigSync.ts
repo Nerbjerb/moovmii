@@ -123,6 +123,47 @@ async function ensureDeviceToken(): Promise<string | null> {
 export type EditCode = { code: string; expiresAt: string };
 export type EditStartResult = { ok: true; token: string; edit: EditCode } | { ok: false; reason: "offline" | "needs-setup" };
 
+// Send this tablet's own copy of its config to the server.
+async function uploadLocalConfig(token: string): Promise<Response> {
+  const id = getDeviceId();
+  const st = getSettings(id);
+  const commute = localStorage.getItem(COMMUTE_KEY);
+  const extra: DeviceExtra = {
+      screenDim: getScreenDimSettings(),
+      commuteMinutes: commute !== null ? parseInt(commute, 10) || 0 : 0,
+      citibikeShowParking: localStorage.getItem(PARKING_KEY) === "true",
+      drivingLocations: getDrivingLocations(id),
+      tileSizes: getTileSizes(),
+      clockSize: getClockSize(),
+      device: { controls: hasDeviceControls(), app: shellInfo().versionName || "" },
+    };
+  const item = (x: { line: string; stop: string; direction: string }) => ({ line: x.line, stop: x.stop, direction: x.direction });
+    return fetch("/api/device/config", {
+      method: "PUT", headers: { "content-type": "application/json", "x-device-token": token },
+      body: JSON.stringify({
+        settings: { temperatureUnit: st.temperatureUnit, clockFormat: st.clockFormat, transportRows: st.transportRows },
+        extra,
+        favorites: getFavorites(id).map(item),
+        preferences: getPreferences(id).map((p) => ({ row: p.row, ...item(p) })),
+        tiles: getTiles(id).map(item),
+      }),
+    });
+}
+
+// After a change made on the tablet's own settings screens: keep the server copy
+// in step, for tablets that already sync with it. Best effort; the tablet's
+// localStorage stays the working copy either way.
+export async function pushLocalConfig(): Promise<void> {
+  const token = getDeviceToken();
+  if (!token || localStorage.getItem(SYNCED_VERSION_KEY) === null) return;
+  try {
+    const up = await uploadLocalConfig(token);
+    if (!up.ok) return;
+    const { configVersion } = await up.json();
+    localStorage.setItem(SYNCED_VERSION_KEY, String(configVersion));
+  } catch {}
+}
+
 // Start "Edit on phone": make the server match this tablet, then get a code for
 // a phone to enter. Settings changed on the tablet itself live only on the
 // tablet, so they are uploaded first; otherwise the phone would show (and then
@@ -133,29 +174,7 @@ export async function startPhoneEdit(): Promise<EditStartResult> {
   if (!token) return { ok: false, reason: navigator.onLine === false ? "offline" : "needs-setup" };
   try {
     await syncDeviceConfig(); // take any phone setup we haven't pulled yet before uploading
-    const id = getDeviceId();
-    const st = getSettings(id);
-    const commute = localStorage.getItem(COMMUTE_KEY);
-    const extra: DeviceExtra = {
-      screenDim: getScreenDimSettings(),
-      commuteMinutes: commute !== null ? parseInt(commute, 10) || 0 : 0,
-      citibikeShowParking: localStorage.getItem(PARKING_KEY) === "true",
-      drivingLocations: getDrivingLocations(id),
-      tileSizes: getTileSizes(),
-      clockSize: getClockSize(),
-      device: { controls: hasDeviceControls(), app: shellInfo().versionName || "" },
-    };
-    const item = (x: { line: string; stop: string; direction: string }) => ({ line: x.line, stop: x.stop, direction: x.direction });
-    const up = await fetch("/api/device/config", {
-      method: "PUT", headers: { "content-type": "application/json", "x-device-token": token },
-      body: JSON.stringify({
-        settings: { temperatureUnit: st.temperatureUnit, clockFormat: st.clockFormat, transportRows: st.transportRows },
-        extra,
-        favorites: getFavorites(id).map(item),
-        preferences: getPreferences(id).map((p) => ({ row: p.row, ...item(p) })),
-        tiles: getTiles(id).map(item),
-      }),
-    });
+    const up = await uploadLocalConfig(token);
     if (up.status === 401) return { ok: false, reason: "needs-setup" };
     if (!up.ok) return { ok: false, reason: "offline" };
     const { configVersion } = await up.json();

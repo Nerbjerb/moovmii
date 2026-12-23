@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronRight, ChevronUp, ChevronDown, X, Plus, Search, Car, Check } from "lucide-react";
+import { ArrowLeft, ChevronRight, ChevronUp, ChevronDown, X, Plus, Search, Check } from "lucide-react";
 import { SetupFlow, type SetupAddHost } from "@/pages/Setup";
-import { LINE_ICONS } from "@/lib/lineIcons";
 import { pathDirLabel } from "@/lib/pathSuggest";
+import { describe, useItemNames, summarize, counterLine, MiniGrid, SizeButtons, CLOCK_OPTIONS, clockName, clockOnlyLayout, itemKey, parseJson, type Item, type Sizes } from "@/lib/displayItems";
 import { FERRY_LINES, FERRY_LINE_MAP } from "@/lib/ferryConfig";
 import { TIME_OPTIONS, formatTime12, DEFAULT_SCREEN_DIM } from "@/lib/screenDim";
 import { pathRouteShort, pathRouteColors } from "@shared/stopMetadata";
-import { layoutTiles, MAX_TRANSIT_TILES } from "@shared/tileLayout";
+import { MAX_ITEMS, type TileSize } from "@shared/tileLayout";
 import { COMMUTE_OPTIONS, type DeviceExtra, type ExtraDrivingLocation, type ExtraScreenDim } from "@shared/deviceExtra";
 import moovmiiLogo from "@assets/moovmii logo v2 (White).png";
 
@@ -19,7 +19,6 @@ const font = { fontFamily: "Helvetica, Arial, sans-serif" };
 const TOKEN_KEY = "moovmii_edit_token";
 const MIN_ITEMS = 2;
 
-type Item = { line: string; stop: string; direction: string };
 type Config = {
   device: { name: string | null };
   settings: { temperatureUnit: string; clockFormat: string; transportRows: number } | null;
@@ -30,7 +29,7 @@ type Config = {
   tiles: Item[];
 };
 type Patch = { name?: string; settings?: Partial<NonNullable<Config["settings"]>>; extra?: DeviceExtra; tiles?: Item[]; onboarding?: Partial<NonNullable<Config["onboarding"]>> };
-type View = "home" | "items" | "display" | "general" | "transport"
+type View = "home" | "items" | "clock" | "display" | "general" | "transport"
   | "add:subway" | "add:path" | "add:nycbus" | "add:citibike" | "add:ferry" | "add:driving";
 
 const ADD_MODES: { view: View; label: string }[] = [
@@ -42,10 +41,6 @@ const ADD_MODES: { view: View; label: string }[] = [
   { view: "add:driving", label: "Driving" },
 ];
 
-const itemKey = (t: Item) => `${t.line}|${t.stop}|${t.direction}`;
-const parseJson = (s: string): any => { try { return JSON.parse(s); } catch { return null; } };
-const isBusLine = (line: string) => line.startsWith("MTA NYCT_") || line.startsWith("MTABC_") || line.startsWith("BUS-");
-const titleCase = (t: string) => t.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
 
 // A tablet still on the older row layout has no tile list. Build one from what
 // it shows now (its rows, then its saved favorites) so the phone has a starting
@@ -69,7 +64,7 @@ function rowsToItems(cfg: Config): Item[] {
       push({ line: p.line, stop: p.stop, direction: p.direction });
     }
   }
-  return out.slice(0, MAX_TRANSIT_TILES);
+  return out.slice(0, MAX_ITEMS);
 }
 
 export default function Edit() {
@@ -228,13 +223,20 @@ export default function Edit() {
   const items = draftItems ?? (tileMode ? cfg.tiles : rowsToItems(cfg));
   const dim: ExtraScreenDim = { ...DEFAULT_SCREEN_DIM, ...(cfg.extra.screenDim ?? {}) };
   const places = cfg.extra.drivingLocations ?? [];
+  const sizes: Sizes = cfg.extra.tileSizes ?? {};
+  const clockSize = cfg.extra.clockSize ?? 0;
+  const setSize = (t: Item, v: TileSize | undefined) => {
+    const next: Sizes = {};
+    for (const it of items) { const k = itemKey(it); const s = k === itemKey(t) ? v : sizes[k]; if (s) next[k] = s; } // also drops sizes of removed items
+    save({ extra: { tileSizes: next } });
+  };
   const coords = cfg.onboarding?.lat != null && cfg.onboarding?.lon != null ? { lat: cfg.onboarding.lat, lon: cfg.onboarding.lon } : null;
 
   // Change the item list. A row-layout tablet is asked once before its first
   // save, since saving a tile list changes how its whole screen looks.
   const setItems = (next: Item[]): boolean => {
-    if (!tileMode && draftItems === null && !window.confirm("This tablet uses the older row layout. Changing items here switches it to the tile layout, which shows up to 11 items on one screen. Continue?")) return false;
-    if (next.length >= MIN_ITEMS && next.length <= MAX_TRANSIT_TILES) {
+    if (!tileMode && draftItems === null && !window.confirm("This tablet uses the older row layout. Changing items here switches it to the tile layout, which shows your items as tiles on one screen. Continue?")) return false;
+    if (next.length >= MIN_ITEMS && next.length <= MAX_ITEMS) {
       save({ tiles: next });
       setDraftItems(tileMode ? null : next);
     } else {
@@ -245,8 +247,8 @@ export default function Edit() {
   const addItems = (picked: Item[]) => {
     const have = new Set(items.map(itemKey));
     const fresh = picked.filter((p) => !have.has(itemKey(p)));
-    const room = MAX_TRANSIT_TILES - items.length;
-    if (fresh.length > room) window.alert(`The display holds ${MAX_TRANSIT_TILES} items. ${room > 0 ? `Only the first ${room} were added.` : "Remove one to add another."}`);
+    const room = MAX_ITEMS - items.length;
+    if (fresh.length > room) window.alert(`A display can save ${MAX_ITEMS} items. ${room > 0 ? `Only the first ${room} were added.` : "Remove one to add another."}`);
     if (fresh.length && room > 0) setItems([...items, ...fresh.slice(0, room)]);
     back();
   };
@@ -257,7 +259,7 @@ export default function Edit() {
   }
 
   const title: Record<string, string> = {
-    items: "What's on the display", display: "Brightness & night dimming", general: "Clock, weather & location",
+    items: "What's on the display", clock: "Clock & weather size", display: "Brightness & night dimming", general: "Clock, weather & location",
     transport: "Travel time, Citi Bike & driving", "add:ferry": "Add a ferry", "add:driving": "Add a drive",
   };
 
@@ -279,6 +281,7 @@ export default function Edit() {
         <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginTop: "12px", flex: 1 }}>
           <p style={{ ...font, fontSize: "14px", color: "#9a9a9a", margin: "0 0 6px", lineHeight: 1.4 }}>Changes save as you make them and show on the display within a few seconds.</p>
           <NavRow label="What's on the display" detail={`${items.length} item${items.length === 1 ? "" : "s"}`} onClick={() => go("items")} testId="nav-items" />
+          <NavRow label="Clock & weather size" detail={clockName(clockSize)} onClick={() => go("clock")} testId="nav-clock" />
           <NavRow label="Brightness & night dimming" detail={dim.enabled ? `Dims ${formatTime12(dim.start)} to ${formatTime12(dim.end)}` : "Night dimming off"} onClick={() => go("display")} testId="nav-display" />
           <NavRow label="Clock, weather & location" detail={`${cfg.settings?.clockFormat === "24hr" ? "24-hour" : "12-hour"} · ${cfg.settings?.temperatureUnit === "celsius" ? "°C" : "°F"}`} onClick={() => go("general")} testId="nav-general" />
           <NavRow label="Travel time, Citi Bike & driving" detail={cfg.extra.commuteMinutes ? `${cfg.extra.commuteMinutes} min to station` : "No travel time set"} onClick={() => go("transport")} testId="nav-transport" />
@@ -292,7 +295,25 @@ export default function Edit() {
 
       {view === "items" && (
         <ItemsView items={items} tileMode={tileMode} saved={draftItems === null || (items.length >= MIN_ITEMS && tileMode)}
-          onChange={setItems} onAdd={go} />
+          sizes={sizes} clockSize={clockSize} onSize={setSize} onChange={setItems} onAdd={go} />
+      )}
+
+      {view === "clock" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginTop: "12px" }}>
+          <p style={{ ...font, fontSize: "14px", color: "#9a9a9a", margin: "0 0 4px", lineHeight: 1.4 }}>Blue is the clock and weather. If your transportation does not fill the rest of the screen, the clock grows to use the space.</p>
+          {CLOCK_OPTIONS.map((o) => (
+            <button key={o.size} onClick={() => save({ extra: { clockSize: o.size } })} aria-pressed={clockSize === o.size} data-testid={`clock-size-${o.size}`}
+              style={{ ...rowBox, minHeight: "82px", gap: "16px", cursor: "pointer", textAlign: "left", border: `2px solid ${clockSize === o.size ? "#fff" : "transparent"}` }}>
+              <div style={{ backgroundColor: "#000", borderRadius: "8px", padding: "8px" }}>
+                {o.size === 0 ? <div style={{ ...font, width: 118, height: 53, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "13px", color: "#9a9a9a" }}>Fits itself</div> : <MiniGrid layout={clockOnlyLayout(o.size)} scale={1.25} clockOnly />}
+              </div>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ ...font, fontSize: "16px", fontWeight: 700 }}>{o.name}</div>
+                <div style={{ ...font, fontSize: "12px", color: "#999", marginTop: "3px", lineHeight: 1.35 }}>{o.detail}</div>
+              </div>
+            </button>
+          ))}
+        </div>
       )}
 
       {view === "add:ferry" && <FerryAdd onAdd={(t) => addItems([t])} />}
@@ -367,52 +388,13 @@ export default function Edit() {
 }
 
 // ---- What's on the display ----
-function describe(t: Item, busNames: Record<string, { stop: string; to: string }>): { badge: React.ReactNode; title: string; sub: string; growable: boolean } {
-  if (t.line === "CITIBIKE") {
-    const v = parseJson(t.stop) ?? {};
-    return { badge: <Tag color="#ac2a9e">Citi Bike</Tag>, title: v.name ?? "Citi Bike dock", sub: "Citi Bike dock", growable: false };
-  }
-  if (t.line === "DRIVING") {
-    const v = parseJson(t.stop) ?? {};
-    return { badge: <Car className="w-6 h-6" style={{ flexShrink: 0 }} />, title: `${v.originName || v.origin || "?"} to ${v.destName || v.destination || "?"}`, sub: "Drive time", growable: false };
-  }
-  if (t.line.startsWith("FERRY-")) {
-    const line = FERRY_LINE_MAP[t.line.replace("FERRY-", "")];
-    return { badge: <Tag color={line?.color ?? "#228B9D"}>{line?.abbr ?? "Ferry"}</Tag>, title: line?.stops.find((s) => s.id === t.stop)?.name ?? t.stop, sub: `${line?.name ?? "NYC"} ferry · ${t.direction}`, growable: true };
-  }
-  if (t.line.startsWith("PATH-")) {
-    return { badge: <Tag color={pathRouteColors[t.line] || "#8a8a8a"}>{pathRouteShort[t.line] || "PATH"}</Tag>, title: t.stop, sub: `PATH · ${pathDirLabel(t.direction as "Uptown" | "Downtown")}`, growable: true };
-  }
-  if (isBusLine(t.line)) {
-    const short = (t.line.split("_")[1] || t.line.replace("BUS-", "")).replace(/-?SBS|\+/g, "");
-    const n = busNames[itemKey(t)];
-    return { badge: <Tag color={/SBS|\+/.test(t.line) ? "#00ADEF" : "#0039A6"}>{short}</Tag>, title: n?.stop ? titleCase(n.stop) : "Bus stop", sub: n?.to ? `To ${titleCase(n.to).replace(/Select Bus /i, "").replace(/ Via /g, " via ")}` : "Bus", growable: true };
-  }
-  const icon = LINE_ICONS[t.line];
-  const inOut = ["7", "L", "J", "Z"].includes(t.line);
-  const dir = inOut ? (t.direction === "Uptown" ? "Outbound" : t.direction === "Downtown" ? "Inbound" : t.direction) : t.direction;
-  return { badge: icon ? <img src={icon} alt={t.line} style={{ width: "28px", height: "28px", flexShrink: 0 }} /> : <Tag color="#555">{t.line.replace(/^[A-Z]+-/, "").slice(0, 6)}</Tag>, title: t.stop, sub: dir, growable: true };
-}
-
-function ItemsView({ items, tileMode, saved, onChange, onAdd }: { items: Item[]; tileMode: boolean; saved: boolean; onChange: (next: Item[]) => boolean; onAdd: (v: View) => void }) {
+function ItemsView({ items, tileMode, saved, sizes, clockSize, onSize, onChange, onAdd }: {
+  items: Item[]; tileMode: boolean; saved: boolean; sizes: Sizes; clockSize: number;
+  onSize: (t: Item, v: TileSize | undefined) => void; onChange: (next: Item[]) => boolean; onAdd: (v: View) => void;
+}) {
   const [adding, setAdding] = useState(false);
-  // Bus items store only ids; look up each stop's name once for display.
-  const [busNames, setBusNames] = useState<Record<string, { stop: string; to: string }>>({});
-  const asked = useRef(new Set<string>());
-  useEffect(() => {
-    for (const t of items) {
-      const k = itemKey(t);
-      if (!isBusLine(t.line) || asked.current.has(k)) continue;
-      asked.current.add(k);
-      fetch(`/api/bus/arrivals?stopId=${encodeURIComponent(t.stop)}&routeId=${encodeURIComponent(t.line)}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => { if (d) setBusNames((n) => ({ ...n, [k]: { stop: d.stopName || "", to: d.arrivals?.[0]?.destinationName || "" } })); })
-        .catch(() => {});
-    }
-  }, [items]);
-
-  const rows = useMemo(() => items.map((t) => ({ t, d: describe(t, busNames) })), [items, busNames]);
-  const spans = new Map(layoutTiles(rows.map((r, i) => ({ id: String(i), growable: r.d.growable }))).tiles.map((x) => [x.id, x.span]));
+  const names = useItemNames(items);
+  const sum = useMemo(() => summarize(items, sizes, clockSize), [items, sizes, clockSize]);
   const move = (i: number, by: -1 | 1) => {
     const j = i + by;
     if (j < 0 || j >= items.length) return;
@@ -420,27 +402,46 @@ function ItemsView({ items, tileMode, saved, onChange, onAdd }: { items: Item[];
     [next[i], next[j]] = [next[j], next[i]];
     onChange(next);
   };
-  const full = items.length >= MAX_TRANSIT_TILES;
+  const full = items.length >= MAX_ITEMS;
+  const firstHidden = items.findIndex((_, i) => sum.hidden.has(i));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}>
-      <p style={{ ...font, fontSize: "14px", color: "#9a9a9a", margin: "0 0 4px", lineHeight: 1.4 }}>
-        Items at the top get the biggest tiles. {items.length} of {MAX_TRANSIT_TILES}.
-      </p>
+      <div style={{ borderRadius: "14px", border: "1px solid #3a3a3f", padding: "12px", display: "flex", alignItems: "center", gap: "14px" }} data-testid="tile-counter">
+        <MiniGrid layout={sum.layout} />
+        <div>
+          <div style={{ ...font, fontSize: "17px", fontWeight: 700 }} data-testid="text-tile-count">{sum.used} of {sum.total} tiles used</div>
+          <div style={{ ...font, fontSize: "12px", color: "#999", marginTop: "2px" }} data-testid="text-tile-detail">{counterLine(sum)}</div>
+        </div>
+      </div>
       {!tileMode && <Note>This tablet uses the older row layout. These are the items it shows now; changing them here switches it to the tile layout.</Note>}
       {items.length < MIN_ITEMS && <Note>The display needs at least {MIN_ITEMS} items. Add {MIN_ITEMS - items.length} more to save.</Note>}
       {!saved && items.length >= MIN_ITEMS && !tileMode && <Note>Not saved to the tablet yet. Make a change to save.</Note>}
-      {rows.map(({ t, d }, i) => {
-        const span = spans.get(String(i));
+      {items.map((t, i) => {
+        const d = describe(t, names);
+        const span = sum.span.get(i);
+        const isHidden = sum.hidden.has(i);
         return (
-          <div key={itemKey(t)} style={{ ...rowBox, gap: "10px", padding: "8px 4px 8px 12px" }} data-testid={`edit-item-${i}`}>
-            {d.badge}
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ ...font, fontSize: "15px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{d.title}</div>
-              <div style={{ ...font, fontSize: "12px", color: "#999" }}>{d.sub}{span ? ` · ${span} tile${span > 1 ? "s" : ""}` : ""}</div>
+          <div key={itemKey(t)}>
+            {i === firstHidden && (
+              <div style={{ ...font, fontSize: "12px", fontWeight: 700, letterSpacing: "1px", textTransform: "uppercase", color: "#a8a8a8", margin: "8px 0 8px" }} data-testid="hidden-divider">
+                Hidden · swipe a tile on the display to see these
+              </div>
+            )}
+            <div style={{ borderRadius: "14px", backgroundColor: "#1c1c1f", padding: "8px 4px 10px 12px" }} data-testid={`edit-item-${i}`} data-hidden={isHidden ? "1" : "0"}>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", opacity: isHidden ? 0.7 : 1 }}>
+                {d.badge}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ ...font, fontSize: "15px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{d.title}</div>
+                  <div style={{ ...font, fontSize: "12px", color: "#999" }} data-testid={`text-item-size-${i}`}>{d.sub}{isHidden ? " · hidden" : span ? ` · ${span} tile${span > 1 ? "s" : ""}` : ""}</div>
+                </div>
+                <button aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)} style={iconButton(i === 0)}><ChevronUp className="w-5 h-5" /></button>
+                <button aria-label="Move down" disabled={i === items.length - 1} onClick={() => move(i, 1)} style={iconButton(i === items.length - 1)}><ChevronDown className="w-5 h-5" /></button>
+                <button aria-label="Remove" disabled={items.length <= MIN_ITEMS} onClick={() => onChange(items.filter((_, k) => k !== i))} style={iconButton(items.length <= MIN_ITEMS)} data-testid={`button-remove-item-${i}`}><X className="w-5 h-5" /></button>
+              </div>
+              <div style={{ marginTop: "8px", paddingRight: "8px" }}>
+                <SizeButtons value={sizes[itemKey(t)]} onChange={(v) => onSize(t, v)} testId={`size-${i}`} />
+              </div>
             </div>
-            <button aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)} style={iconButton(i === 0)}><ChevronUp className="w-5 h-5" /></button>
-            <button aria-label="Move down" disabled={i === items.length - 1} onClick={() => move(i, 1)} style={iconButton(i === items.length - 1)}><ChevronDown className="w-5 h-5" /></button>
-            <button aria-label="Remove" disabled={items.length <= MIN_ITEMS} onClick={() => onChange(items.filter((_, k) => k !== i))} style={iconButton(items.length <= MIN_ITEMS)} data-testid={`button-remove-item-${i}`}><X className="w-5 h-5" /></button>
           </div>
         );
       })}
@@ -448,7 +449,7 @@ function ItemsView({ items, tileMode, saved, onChange, onAdd }: { items: Item[];
 
       {!adding ? (
         <button disabled={full} onClick={() => setAdding(true)} style={{ ...primaryButton(full), marginTop: "8px", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px" }} data-testid="button-add-item">
-          <Plus className="w-5 h-5" /> {full ? `Display is full (${MAX_TRANSIT_TILES})` : "Add an item"}
+          <Plus className="w-5 h-5" /> {full ? `You have the most items a display can save (${MAX_ITEMS})` : "Add an item"}
         </button>
       ) : (
         <div style={{ marginTop: "8px" }}>
