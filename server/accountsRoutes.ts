@@ -10,7 +10,7 @@ import {
   devices, pairingCodes,
   deviceSettings, deviceOnboarding, deviceFavorites, devicePreferences, deviceTiles, deviceEditSessions,
 } from "@shared/authSchema";
-import { MAX_TRANSIT_TILES } from "@shared/tileLayout";
+import { MAX_ITEMS } from "@shared/tileLayout";
 import { sanitizeExtra } from "@shared/deviceExtra";
 
 // Database changes for editing on a phone (same statements as
@@ -206,7 +206,7 @@ async function writeDeviceConfig(deviceUuid: string, body: any, opts: { fromTabl
     }
     if (Array.isArray(tiles)) {
       await tx.delete(deviceTiles).where(eq(deviceTiles.deviceId, deviceUuid));
-      const kept = tiles.filter(validItem).slice(0, MAX_TRANSIT_TILES);
+      const kept = tiles.filter(validItem).slice(0, MAX_ITEMS);
       if (kept.length) {
         await tx.insert(deviceTiles).values(kept.map((t: any, i: number) => ({
           deviceId: deviceUuid, position: i, line: t.line, stop: t.stop, direction: t.direction,
@@ -454,8 +454,8 @@ export function registerAccountRoutes(app: Express) {
   // to what the editor offers; tiles keep the display's 2-item minimum.
   app.put("/api/edit/config", requireEdit, async (req, res) => {
     const { name, settings, extra, tiles, onboarding } = req.body || {};
-    if (tiles !== undefined && (!Array.isArray(tiles) || tiles.length < 2 || tiles.length > MAX_TRANSIT_TILES)) {
-      return res.status(400).json({ error: `The display needs between 2 and ${MAX_TRANSIT_TILES} items` });
+    if (tiles !== undefined && (!Array.isArray(tiles) || tiles.length < 2 || tiles.length > MAX_ITEMS)) {
+      return res.status(400).json({ error: `The display needs between 2 and ${MAX_ITEMS} items` });
     }
     const place = onboarding && typeof onboarding === "object"
       ? { locationType: onboarding.locationType, otherLabel: onboarding.otherLabel, address: onboarding.address, lat: onboarding.lat, lon: onboarding.lon }

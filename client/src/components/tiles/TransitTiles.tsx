@@ -1,4 +1,4 @@
-// Train (1-, 2- and 3-tile), Citibike (1-tile) and driving (1-tile) cards.
+// Train, Citi Bike and driving cards, each in 1-, 2- and 3-tile forms.
 import { AlertMark, Bullet, Text, card, font, CARD_H, spanWidth } from "./parts";
 import citibikeLogo from "@assets/tiles/citibike-logo.png";
 import ebike from "@assets/tiles/ebike.svg";
@@ -106,7 +106,35 @@ export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) 
   );
 }
 
-export function CitibikeTile({ data }: { data: CitibikeData }) {
+// 2- and 3-tile Citi Bike: one card, one long pill, a labelled count per group.
+function CitibikeWide({ data, span }: { data: CitibikeData; span: 2 | 3 }) {
+  const w = spanWidth(span);
+  const big = span === 3;
+  const d = big ? 44 : 40;
+  const parking = data.docks !== undefined && data.docks !== null;
+  const group = (iconEl: JSX.Element, value: number, label: string) => (
+    <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 10, minWidth: 0, fontFamily: font, color: "#fff", whiteSpace: "nowrap" }}>
+      <div style={{ position: "relative", width: d, height: d, flexShrink: 0 }}>{iconEl}</div>
+      <span style={{ fontSize: big ? 44 : 38, fontWeight: 700, lineHeight: 1 }}>{value}</span>
+      <span style={{ fontSize: big ? 18 : 12, color: big ? "#fff" : "#f3d3ef", marginLeft: big ? 0 : -4 }}>{label}</span>
+    </div>
+  );
+  const disc = (fill: string) => <div style={{ position: "absolute", inset: 0, borderRadius: "50%", backgroundColor: fill }} />;
+  return (
+    <div style={{ position: "relative", width: w, height: CARD_H }}>
+      <div style={card(0, w)} />
+      <img src={citibikeLogo} alt="Citibike" style={{ position: "absolute", left: 19 - 26, top: 39 - 8, width: 52, height: 16, transform: "rotate(-90deg)" }} />
+      <div style={{ position: "absolute", left: 48, top: 11, width: w - 60, height: 56, borderRadius: 28, backgroundColor: "#ac2a9e", display: "flex", alignItems: "center", padding: `0 ${big ? 28 : 12}px`, boxSizing: "border-box" }}>
+        {group(<>{disc("rgba(221,221,221,0.87)")}<img src={ebike} alt="e-bikes" style={{ position: "absolute", left: d * 0.2, top: d * 0.2, width: d * 0.55, transform: "scaleX(-1)" }} /><img src={ebikeBolt} alt="" style={{ position: "absolute", left: d * 0.26, top: d * 0.62, width: d * 0.44 }} /></>, data.ebikes, "E-bikes")}
+        {group(<>{disc("#690061")}<img src={bike} alt="bikes" style={{ position: "absolute", left: d * 0.16, top: d * 0.28, width: d * 0.66, transform: "scaleX(-1)" }} /></>, data.bikes, "Bikes")}
+        {parking && group(<>{disc("#690061")}<span style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: font, fontWeight: 700, fontSize: d * 0.6, color: "#fff" }}>P</span></>, data.docks as number, "Docks")}
+      </div>
+    </div>
+  );
+}
+
+export function CitibikeTile({ data, span = 1 }: { data: CitibikeData; span?: 1 | 2 | 3 }) {
+  if (span > 1) return <CitibikeWide data={data} span={span as 2 | 3} />;
   const dot = (left: number, width: number, fill: string) => (
     <div style={{ position: "absolute", left, top: 28, width, height: 28, borderRadius: 28, backgroundColor: fill }} />
   );
@@ -138,7 +166,8 @@ export function CitibikeTile({ data }: { data: CitibikeData }) {
   );
 }
 
-export function DrivingTile({ data }: { data: DrivingData }) {
+export function DrivingTile({ data, span = 1, clock24 }: { data: DrivingData; span?: 1 | 2 | 3; clock24?: boolean }) {
+  if (span > 1) return <DrivingWide data={data} span={span as 2 | 3} clock24={clock24} />;
   const hrs = Math.floor(data.minutes / 60);
   const rest = data.minutes % 60;
   const stack = (x: number, value: number, label: string) => (
@@ -174,6 +203,56 @@ export function DrivingTile({ data }: { data: DrivingData }) {
           <Text x={20} y={2} size={9}>Traffic delay</Text>
         </div>
       )}
+    </div>
+  );
+}
+
+// 2- and 3-tile driving: one wide card with the route name, the arrival time
+// and the drive time.
+function DrivingWide({ data, span, clock24 }: { data: DrivingData; span: 2 | 3; clock24?: boolean }) {
+  const w = spanWidth(span);
+  const big = span === 3;
+  const hrs = Math.floor(data.minutes / 60);
+  const rest = data.minutes % 60;
+  const at = new Date(Date.now() + data.minutes * 60000);
+  const h = at.getHours();
+  const arrive = data.minutes > 0
+    ? `${clock24 ? String(h).padStart(2, "0") : h % 12 || 12}:${String(at.getMinutes()).padStart(2, "0")}${clock24 ? "" : h >= 12 ? " PM" : " AM"}`
+    : "--";
+  const delay = (x: number, y: number, width: number, height: number, size: number) => (
+    <div style={{ position: "absolute", left: x, top: y, width, height, borderRadius: height / 2, backgroundColor: "#ee352e", display: "flex", alignItems: "center", justifyContent: "center", gap: 5 }}>
+      <AlertMark size={size + 1} />
+      <span style={{ fontFamily: font, fontSize: size, color: "#fff", whiteSpace: "nowrap", lineHeight: 1 }}>Traffic delay</span>
+    </div>
+  );
+  const nameMax = big ? (data.delayed ? 240 : 360) : (data.delayed ? 178 : 200);
+  return (
+    <div style={{ position: "relative", width: w, height: CARD_H }}>
+      <div style={card(0, w)} />
+      {data.interstate ? (
+        <div style={{ position: "absolute", left: 14, top: 12, width: 54, height: 54 }}>
+          <img src={data.interstate.length >= 3 ? shieldWide : shieldNarrow} alt={`I-${data.interstate}`} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+          <span style={{ position: "absolute", left: 0, right: 0, top: 18, textAlign: "center", fontFamily: font, fontWeight: 700, fontSize: data.interstate.length >= 3 ? 19 : 23, color: "#fff" }}>{data.interstate}</span>
+        </div>
+      ) : (
+        <img src={carIcon} alt="driving" style={{ position: "absolute", left: 14, top: 24, width: 50, height: 30, objectFit: "cover" }} />
+      )}
+      <span style={{ position: "absolute", left: 82, top: 11, fontFamily: font, fontSize: 14, color: "#cfcfcf", lineHeight: 1.15 }}>Via</span>
+      <Text x={82} y={28} size={big ? 30 : 26} bold maxWidth={nameMax}>{data.via}</Text>
+      {big ? (
+        <>
+          <span style={{ position: "absolute", left: w - 250, top: 14, transform: "translateX(-50%)", fontFamily: font, fontSize: 14, color: "#cfcfcf", lineHeight: 1.15 }}>Arrive</span>
+          <Text x={w - 250} y={31} size={28} bold center>{arrive}</Text>
+          {data.delayed && delay(w - 420, 27, 108, 24, 13)}
+        </>
+      ) : (
+        <>
+          <span style={{ position: "absolute", right: 118, top: 54, fontFamily: font, fontSize: 13, color: "#cfcfcf", whiteSpace: "nowrap", lineHeight: 1.15 }}>Arrive {arrive}</span>
+          {data.delayed && delay(w - 232, 14, 104, 22, 12)}
+        </>
+      )}
+      <Text x={w - 62} y={hrs ? 11 : 7} size={hrs ? 36 : 44} bold center>{hrs ? `${hrs}:${String(rest).padStart(2, "0")}` : rest}</Text>
+      <Text x={w - 62} y={55} size={14} center>{hrs ? "Hrs" : "Mins"}</Text>
     </div>
   );
 }

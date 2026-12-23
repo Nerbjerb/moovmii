@@ -89,6 +89,19 @@ function applyExtra(extra: DeviceExtra | null | undefined) {
   if (extra.commuteMinutes !== undefined) localStorage.setItem(COMMUTE_KEY, String(extra.commuteMinutes));
   if (extra.citibikeShowParking !== undefined) localStorage.setItem(PARKING_KEY, String(extra.citibikeShowParking));
   if (extra.drivingLocations) saveDrivingLocations(extra.drivingLocations);
+  if (extra.tileSizes) localStorage.setItem(TILE_SIZES_KEY, JSON.stringify(extra.tileSizes));
+  if (extra.clockSize !== undefined) localStorage.setItem(CLOCK_SIZE_KEY, String(extra.clockSize));
+}
+
+// Tile display sizes (see DeviceExtra): pinned item sizes and the clock size.
+export const TILE_SIZES_KEY = "kiosk_tile_sizes";
+export const CLOCK_SIZE_KEY = "kiosk_clock_size";
+export function getTileSizes(): Record<string, 1 | 2 | 3> {
+  try { return JSON.parse(localStorage.getItem(TILE_SIZES_KEY) || "{}") || {}; } catch { return {}; }
+}
+export function getClockSize(): 0 | 1 | 2 | 3 | 6 {
+  const n = Number(localStorage.getItem(CLOCK_SIZE_KEY));
+  return n === 1 || n === 2 || n === 3 || n === 6 ? n : 0;
 }
 
 // Register this tablet if it has no token yet (tablets set up before accounts
@@ -128,6 +141,8 @@ export async function startPhoneEdit(): Promise<EditStartResult> {
       commuteMinutes: commute !== null ? parseInt(commute, 10) || 0 : 0,
       citibikeShowParking: localStorage.getItem(PARKING_KEY) === "true",
       drivingLocations: getDrivingLocations(id),
+      tileSizes: getTileSizes(),
+      clockSize: getClockSize(),
       device: { controls: hasDeviceControls(), app: shellInfo().versionName || "" },
     };
     const item = (x: { line: string; stop: string; direction: string }) => ({ line: x.line, stop: x.stop, direction: x.direction });

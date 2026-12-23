@@ -10,6 +10,10 @@ export type DeviceExtra = {
   commuteMinutes?: number;          // travel time to station; 0 = show every train
   citibikeShowParking?: boolean;
   drivingLocations?: ExtraDrivingLocation[];
+  // Tile display: sizes the user pinned, keyed by "line|stop|direction" (items
+  // not listed are Auto Size), and the clock's minimum size (0 = automatic).
+  tileSizes?: Record<string, 1 | 2 | 3>;
+  clockSize?: 0 | 1 | 2 | 3 | 6;
   // Reported by the tablet, read-only for phones: what this tablet can do.
   device?: { controls: boolean; app: string };
 };
@@ -45,6 +49,13 @@ export function sanitizeExtra(input: unknown, fromTablet = false): DeviceExtra {
       .filter((l: any) => l && typeof l === "object" && String(l.address ?? "").trim())
       .map((l: any) => ({ id: text(l.id, 60) || `loc-${Math.random().toString(36).slice(2, 9)}`, name: text(l.name, 40).trim() || text(l.address, 40), address: text(l.address, 200).trim() }));
   }
+  if (x.tileSizes && typeof x.tileSizes === "object" && !Array.isArray(x.tileSizes)) {
+    out.tileSizes = {};
+    for (const [k, v] of Object.entries(x.tileSizes).slice(0, 40)) {
+      if (k.length <= 1100 && (v === 1 || v === 2 || v === 3)) out.tileSizes[k] = v;
+    }
+  }
+  if (x.clockSize !== undefined) out.clockSize = [1, 2, 3, 6].includes(Number(x.clockSize)) ? (Number(x.clockSize) as 1 | 2 | 3 | 6) : 0;
   if (fromTablet && x.device && typeof x.device === "object") {
     out.device = { controls: !!x.device.controls, app: text(x.device.app, 20) };
   }
