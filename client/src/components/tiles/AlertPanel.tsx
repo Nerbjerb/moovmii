@@ -45,8 +45,10 @@ export default function AlertPanel({ line, bus, descriptions, onClose }: { line:
     return () => { clearTimeout(timer); cancelAnimationFrame(frame); };
   }, [descriptions.join("\n")]);
 
+  // The tap that opened the panel must not also close it.
+  const opened = useRef(Date.now());
   return (
-    <div data-testid="alert-panel" onClick={onClose} style={{ position: "absolute", inset: 0, zIndex: 10, backgroundColor: "rgba(0,0,0,0.72)", cursor: "pointer" }}>
+    <div data-testid="alert-panel" onClick={() => { if (Date.now() - opened.current > 500) onClose(); }} style={{ position: "absolute", inset: 0, zIndex: 10, backgroundColor: "rgba(0,0,0,0.72)", cursor: "pointer" }}>
       <div style={{ position: "absolute", left: 70, top: 44, width: 660, height: 392, borderRadius: 24, backgroundColor: CARD_FILL, boxShadow: "0 10px 30px rgba(0,0,0,0.6)", boxSizing: "border-box", padding: "22px 28px 14px", display: "flex", flexDirection: "column", gap: 16, fontFamily: font, color: "#fff" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
           <div style={{ position: "relative", width: 46, height: 46, flexShrink: 0 }}><Bullet line={line} x={0} y={0} size={46} bus={bus} /></div>

@@ -57,11 +57,12 @@ export function Bullet({ line, x, y, size, alert, bus, onAlert }: { line: string
   const icon = lineIcons[line];
   const box: CSSProperties = { position: "absolute", left: x, top: y, width: size, height: size };
   const code = (line.split("_").pop() ?? line).replace(/^(PATH|FERRY|NJT|NJB|LIRR|MNR)-/, "").replace(/-?SBS|\+/g, "").slice(0, 4);
-  const tap = alert && onAlert ? Math.max(0, (44 - size) / 2) : 0;
+  // Covers the alert mark, which hangs off the bottom right corner.
+  const tap = alert && onAlert ? Math.max((44 - size) / 2, size * 0.12 + 6) : 0;
   return (
     <div style={box}>
       {alert && onAlert && (
-        <button type="button" aria-label="Show service alerts" data-testid={`alert-badge-${line}`} onClick={() => onAlert(line)}
+        <button type="button" aria-label="Show service alerts" data-testid={`alert-badge-${line}`} data-alert-line={line} onClick={() => onAlert(line)}
           style={{ position: "absolute", left: -tap, top: -tap, width: size + tap * 2, height: size + tap * 2, padding: 0, border: 0, background: "transparent", cursor: "pointer", zIndex: 1 }} />
       )}
       {bus ? (

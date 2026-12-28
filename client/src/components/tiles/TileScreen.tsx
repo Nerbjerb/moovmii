@@ -47,13 +47,17 @@ export default function TileScreen({ items, weather, clock24 = false, clockSize,
     timer.current = setTimeout(() => setSwaps({}), SNAP_BACK_MS);
     setHint(false);
   };
-  const start = useRef<{ slot: string; x: number; y: number } | null>(null);
+  const start = useRef<{ slot: string; x: number; y: number; alert?: { line: string; bus: boolean } } | null>(null);
   const end = (x: number, y: number) => {
     const s = start.current;
     start.current = null;
     if (!s) return;
     const dx = x - s.x;
     if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(y - s.y)) { swiped.current = Date.now(); swipe(s.slot, dx < 0 ? 1 : -1); }
+    // A press that began on an alert badge and barely moved is a tap on it.
+    // Handled here as well as by the badge's own click, since some touch
+    // panels do not deliver the click.
+    else if (s.alert && Math.abs(dx) < 14 && Math.abs(y - s.y) < 14) openAlert(s.alert.line, s.alert.bus);
   };
 
   // Service alerts panel. A swipe that ends on a badge is not a tap.
@@ -87,7 +91,10 @@ export default function TileScreen({ items, weather, clock24 = false, clockSize,
             data-testid={`tile-${t.id}`}
             data-showing={item.id}
             style={{ position: "absolute", left: COL_X[t.col], top: LABEL_Y[t.row], width: spanWidth(t.span), height: ROW_Y[t.row] - LABEL_Y[t.row] + 78, touchAction: "none" }}
-            onPointerDown={(e) => { start.current = { slot: t.id, x: e.clientX, y: e.clientY }; }}
+            onPointerDown={(e) => {
+              const line = (e.target as HTMLElement).closest?.("[data-alert-line]")?.getAttribute("data-alert-line");
+              start.current = { slot: t.id, x: e.clientX, y: e.clientY, alert: line && item.kind === "train" ? { line, bus: !!item.data.isBus } : undefined };
+            }}
             onPointerUp={(e) => end(e.clientX, e.clientY)}
             onPointerCancel={() => { start.current = null; }}
           >
