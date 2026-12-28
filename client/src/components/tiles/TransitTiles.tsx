@@ -28,6 +28,22 @@ const vertical = (text: string) => (
 );
 const mins = (m: number | undefined) => (m === undefined || m >= 99 ? "--" : m);
 
+// Times on 2- and 3-tile cards: a large number with a small gray unit, either
+// underneath (stacked) or beside it on the same line (inline).
+const unit = "#cfcfcf";
+const stackedTime = (cx: number, value: string | number, size = 46, top = 9, label = "min") => (
+  <>
+    <span style={{ position: "absolute", left: cx, top, transform: "translateX(-50%)", fontFamily: font, fontSize: size, fontWeight: 700, color: "#fff", whiteSpace: "nowrap", lineHeight: 1 }}>{value}</span>
+    <span style={{ position: "absolute", left: cx, top: top + size + 3, transform: "translateX(-50%)", fontFamily: font, fontSize: 11, color: unit, whiteSpace: "nowrap", lineHeight: 1 }}>{label}</span>
+  </>
+);
+const inlineTime = (right: number, value: string | number, size: number, top: number, label = "min") => (
+  <div style={{ position: "absolute", right, top, display: "flex", alignItems: "baseline", gap: 3, fontFamily: font, color: "#fff", whiteSpace: "nowrap", lineHeight: 1 }}>
+    <span style={{ fontSize: size, fontWeight: 700 }}>{value}</span>
+    <span style={{ fontSize: 13, color: unit }}>{label}</span>
+  </div>
+);
+
 export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) {
   const { direction, destination, subtitle, arrivalMinutes, arrivalLines, alertLines = [], isBus } = data;
   const lineAt = (i: number) => arrivalLines[i] ?? arrivalLines[0] ?? "";
@@ -80,25 +96,24 @@ export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) 
 
   const wide = span === 3;
   const mainW = wide ? 502 : 246;
-  const time = wide ? 446 : 221;
+  const textMax = wide ? 262 : 92;
   const textX = wide ? 110 : 90;
   return (
     <div style={box}>
       <div style={card(0, mainW)} />
       {vertical(direction)}
       <Bullet line={lineAt(0)} x={wide ? 31 : 30} y={12} size={wide ? 53 : 54} alert={alert(0)} bus={isBus} />
-      <Text x={textX} y={15} size={20} bold maxWidth={wide ? 290 : 105}>{destination}</Text>
-      <Text x={textX} y={44} size={15} maxWidth={wide ? 290 : 105}>{subtitle}</Text>
-      <Text x={time} y={9} size={32} bold center>{mins(arrivalMinutes[0])}</Text>
-      <Text x={time} y={51} size={14} center>Min</Text>
+      <Text x={textX} y={15} size={20} bold maxWidth={textMax}>{destination}</Text>
+      <Text x={textX} y={44} size={15} maxWidth={textMax}>{subtitle}</Text>
+      {/* 3 tiles: the next arrival is the largest thing on the card. */}
+      {wide ? inlineTime(box.width - mainW + 18, mins(arrivalMinutes[0]), 62, 7) : stackedTime(213, mins(arrivalMinutes[0]))}
       {[1, 2].map((i) => {
         const x = mainW + 10 + (i - 1) * 128;
         return (
           <div key={i}>
             <div style={card(x, 118)} />
-            <Bullet line={lineAt(i)} x={x + 12} y={20} size={39} alert={alert(i)} bus={isBus} />
-            <Text x={x + 82} y={9} size={32} bold center>{mins(arrivalMinutes[i])}</Text>
-            <Text x={x + 82} y={51} size={14} center>Min</Text>
+            <Bullet line={lineAt(i)} x={x + 10} y={20} size={39} alert={alert(i)} bus={isBus} />
+            {stackedTime(x + 84, mins(arrivalMinutes[i]))}
           </div>
         );
       })}
@@ -251,8 +266,11 @@ function DrivingWide({ data, span, clock24 }: { data: DrivingData; span: 2 | 3; 
           {data.delayed && delay(w - 232, 14, 104, 22, 12)}
         </>
       )}
-      <Text x={w - 62} y={hrs ? 11 : 7} size={hrs ? 36 : 44} bold center>{hrs ? `${hrs}:${String(rest).padStart(2, "0")}` : rest}</Text>
-      <Text x={w - 62} y={55} size={14} center>{hrs ? "Hrs" : "Mins"}</Text>
+      {big
+        ? inlineTime(20, hrs ? `${hrs}:${String(rest).padStart(2, "0")}` : rest, hrs ? 54 : 64, hrs ? 12 : 6, hrs ? "hrs" : "min")
+        : hrs
+          ? stackedTime(w - 64, `${hrs}:${String(rest).padStart(2, "0")}`, 44, 11, "hrs")
+          : stackedTime(w - 64, rest, 56, 5)}
     </div>
   );
 }

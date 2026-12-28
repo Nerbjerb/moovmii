@@ -69,7 +69,7 @@ export function Bullet({ line, x, y, size, alert, bus }: { line: string; x: numb
         </div>
       )}
       {alert && (
-        <svg viewBox="0 0 24 24" aria-label="service alert" style={{ position: "absolute", right: -size * 0.12, top: -size * 0.12, width: Math.max(10, size * 0.46), height: Math.max(10, size * 0.46) }}>
+        <svg viewBox="0 0 24 24" aria-label="service alert" style={{ position: "absolute", right: -size * 0.12, bottom: -size * 0.12, width: Math.max(10, size * 0.46), height: Math.max(10, size * 0.46) }}>
           <path d="M12 2L1 21h22L12 2z" fill="#FFD200" stroke="#000" strokeWidth="1" />
           <path d="M11 9h2v6h-2zM11 16.5h2v2h-2z" fill="#000" />
         </svg>
