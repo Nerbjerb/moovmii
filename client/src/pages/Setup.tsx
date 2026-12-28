@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "wouter";
-import { Home, Briefcase, ShoppingBag, UtensilsCrossed, MoreHorizontal, Car, Search, Check, Plus, Minus, ChevronUp, ChevronDown, X } from "lucide-react";
+import { Home, Briefcase, ShoppingBag, UtensilsCrossed, MoreHorizontal, Car, Search, Check, Plus, Minus } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { LINE_ICONS, SUBWAY_LINE_ORDER } from "@/lib/lineIcons";
 import { getNearestSubwayPlatforms, getLineStations, getLinesAtStop, getStopDirections, type SuggestedPlatform } from "@/lib/subwaySuggest";
 import { getNearestPathPlatforms, getPathRouteStations, getPathRoutesAtStop, getPathStopDirections, pathDirLabel } from "@/lib/pathSuggest";
 import { lineToColor, pathRouteOrder, pathRouteShort, pathRouteColors, getSameColorLines } from "@shared/stopMetadata";
-import { layoutTiles, MAX_TRANSIT_TILES } from "@shared/tileLayout";
+import { MAX_ITEMS } from "@shared/tileLayout";
+import { ItemsView, ClockSizeList } from "@/pages/Edit";
+import { itemKey, clockName, type Sizes } from "@/lib/displayItems";
 import type { CitibikeStation, CitibikeSlot } from "@/components/CitibikeDockRow";
 import { searchDocks } from "@/lib/citibikeSearch";
 import moovmiiLogo from "@assets/moovmii logo v2 (White).png";
@@ -22,18 +24,18 @@ import nyWaterwayLogo from "@assets/NY Waterway.png";
 const font = { fontFamily: "Helvetica, Arial, sans-serif" };
 const YELLOW = "#ffffff";
 const INOUT = new Set(["7", "L", "J", "Z"]);
-const dirLabel = (dir: string, line: string) =>
+export const dirLabel = (dir: string, line: string) =>
   INOUT.has(line) ? (dir === "Uptown" ? "Outbound" : "Inbound") : dir;
 
-const LOCATION_OPTIONS = [
+export const LOCATION_OPTIONS = [
   { id: "Home", icon: Home },
   { id: "Workplace", icon: Briefcase },
   { id: "Retail Space", icon: ShoppingBag },
   { id: "Restaurant or Bar", icon: UtensilsCrossed },
   { id: "Other", icon: MoreHorizontal },
 ];
-type ModeDef = { id: string; label: string; img?: string; Icon?: typeof Car };
-const MODES: ModeDef[] = [
+export type ModeDef = { id: string; label: string; img?: string; Icon?: typeof Car };
+export const MODES: ModeDef[] = [
   { id: "subway", label: "Subway", img: mtaLogo },
   { id: "sir", label: "Staten Island Railroad", img: sirIcon },
   { id: "lirr", label: "Long Island Railroad", img: mtaLogo },
@@ -47,33 +49,26 @@ const MODES: ModeDef[] = [
   { id: "nywaterway", label: "NY Waterway (NY/NJ)", img: nyWaterwayLogo },
   { id: "driving", label: "Driving", Icon: Car },
 ];
-// Short labels for the chevron "pizza tracker" (one chevron per selected mode).
-const MODE_SHORT: Record<string, string> = {
-  subway: "Subway", sir: "SIR", lirr: "LIRR", mnr: "Metro-North", nycbus: "NYC Bus",
-  citibike: "Citibike", nycferry: "Ferry", path: "PATH", njt: "NJ Transit",
-  njtbus: "NJT Bus", nywaterway: "NY Waterway", driving: "Driving",
-};
-
 type Step = "location" | "address" | "transit" | "subway" | "arrange" | "done";
 type SubPhase = "suggest" | "lines" | "stations";
 type StopCfg = { name: string; dirs: string[]; lines: string[] };
 
 // Modes that have a config sub-flow on the phone. Sequenced in MODES order.
-const CONFIG_MODES = ["subway", "path", "citibike", "nycbus"];
+export const CONFIG_MODES = ["subway", "path", "citibike", "nycbus"];
 // Modes with their own screens instead of the shared suggest/routes/stations flow.
-const BESPOKE = ["citibike", "nycbus"];
-const BUS_BOROUGHS = [
+export const BESPOKE = ["citibike", "nycbus"];
+export const BUS_BOROUGHS = [
   { id: "manhattan", name: "Manhattan" }, { id: "brooklyn", name: "Brooklyn" }, { id: "queens", name: "Queens" },
   { id: "bronx", name: "Bronx" }, { id: "staten_island", name: "Staten Island" },
 ];
-type BusPick = { routeId: string; shortName: string; stopId: string; stopName: string; headsign: string };
-type BusRoute = { id: string; shortName: string; longName: string };
-type BusDir = { directionId: string; headsign: string; stops: { id: string; name: string }[] };
+export type BusPick = { routeId: string; shortName: string; stopId: string; stopName: string; headsign: string };
+export type BusRoute = { id: string; shortName: string; longName: string };
+export type BusDir = { directionId: string; headsign: string; stops: { id: string; name: string }[] };
 // "30 AV/STEINWAY ST" -> "30 Av/Steinway St"
-const titleCase = (t: string) => t.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
+export const titleCase = (t: string) => t.toLowerCase().replace(/(^|[\s/(-])([a-z])/g, (_, a, b) => a + b.toUpperCase());
 
 // Citibike borough filters (mirrors the tablet Citibike screen).
-const CB_BOROUGHS = [
+export const CB_BOROUGHS = [
   { id: "manhattan", name: "Manhattan" },
   { id: "queens", name: "Queens" },
   { id: "brooklyn", name: "Brooklyn" },
@@ -81,7 +76,7 @@ const CB_BOROUGHS = [
   { id: "staten_island", name: "Staten Island" },
   { id: "new_jersey", name: "New Jersey" },
 ];
-const CB_BOUNDS: Record<string, { minLat: number; maxLat: number; minLng: number; maxLng: number }> = {
+export const CB_BOUNDS: Record<string, { minLat: number; maxLat: number; minLng: number; maxLng: number }> = {
   manhattan: { minLat: 40.693, maxLat: 40.882, minLng: -74.020, maxLng: -73.907 },
   brooklyn: { minLat: 40.570, maxLat: 40.712, minLng: -74.045, maxLng: -73.833 },
   queens: { minLat: 40.607, maxLat: 40.800, minLng: -73.975, maxLng: -73.700 },
@@ -89,14 +84,14 @@ const CB_BOUNDS: Record<string, { minLat: number; maxLat: number; minLng: number
   staten_island: { minLat: 40.477, maxLat: 40.651, minLng: -74.260, maxLng: -74.053 },
   new_jersey: { minLat: 40.688, maxLat: 40.782, minLng: -74.090, maxLng: -73.990 },
 };
-const cbDist = (aLat: number, aLon: number, bLat: number, bLon: number) => {
+export const cbDist = (aLat: number, aLon: number, bLat: number, bLon: number) => {
   const dLat = aLat - bLat, dLon = aLon - bLon;
   return dLat * dLat + dLon * dLon; // squared euclidean — fine for nearest-sort
 };
 
-type RouteMeta = { id: string; label: string; color: string; icon?: string };
+export type RouteMeta = { id: string; label: string; color: string; icon?: string };
 // A mode adapter lets the shared config screens render different transit modes.
-type ModeAdapter = {
+export type ModeAdapter = {
   title: string;
   getNearby: (lat: number, lon: number) => SuggestedPlatform[];
   routes: RouteMeta[];
@@ -132,7 +127,7 @@ const pathAdapter = (): ModeAdapter => ({
   routeIcon: () => undefined,
   routeMeta: (rk) => ({ id: rk, label: pathRouteShort[rk] || rk, color: pathRouteColors[rk] || "#8a8a8a" }),
 });
-const ADAPTERS: Record<string, () => ModeAdapter> = { subway: subwayAdapter, path: pathAdapter };
+export const ADAPTERS: Record<string, () => ModeAdapter> = { subway: subwayAdapter, path: pathAdapter };
 
 // Add mode: the phone settings editor (pages/Edit.tsx) reuses one transit mode's
 // picker screens to add items to an existing display. Nothing is loaded or
@@ -175,9 +170,14 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
   // Arrange step: the ordered tile list being built, and items the user removed.
   const [arranged, setArranged] = useState<TileDraft[] | null>(null);
   const [removedKeys, setRemovedKeys] = useState<string[]>([]);
+  // Arrange step choices, saved with the tile list: pinned sizes, hidden items, clock size.
+  const [arrSizes, setArrSizes] = useState<Sizes>({});
+  const [arrHidden, setArrHidden] = useState<string[]>([]);
+  const [arrClock, setArrClock] = useState(0);
+  const [arrClockOpen, setArrClockOpen] = useState(false);
   const [addOther, setAddOther] = useState(false); // "Add other platforms" selected → Next goes to the lines picker
 
-  // Citibike: each picked dock becomes its own tile (the 11-item limit applies on the arrange screen)
+  // Citibike: each picked dock becomes its own tile
   const [cbStations, setCbStations] = useState<CitibikeStation[]>([]);
   const [cbSlots, setCbSlots] = useState<CitibikeSlot[]>([]);
   const [cbBorough, setCbBorough] = useState<string | null>(null);
@@ -479,11 +479,17 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
   // its old rows are cleared.
   const finishTiles = async () => {
     const tiles = (arranged ?? []).map(({ line, stop, direction }) => ({ line, stop, direction }));
+    const live = new Set(tiles.map(itemKey));
+    const extra = {
+      tileSizes: Object.fromEntries(Object.entries(arrSizes).filter(([k]) => live.has(k))),
+      hiddenTiles: arrHidden.filter((k) => live.has(k)),
+      clockSize: arrClock,
+    };
     setSaving(true);
     try {
       await apiFetch(`/api/devices/${deviceUuid}/config`, {
         method: "PUT",
-        body: JSON.stringify({ favorites: buildFavorites(), preferences: [], tiles, onboarding: { completedAt: new Date().toISOString() } }),
+        body: JSON.stringify({ favorites: buildFavorites(), preferences: [], tiles, extra, onboarding: { completedAt: new Date().toISOString() } }),
       });
     } finally { setSaving(false); setStep("done"); }
   };
@@ -538,11 +544,9 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
 
   const curLine = selectedLines[lineStep];
 
-  // Chevron "pizza tracker": one chevron per selected transit mode, in flow order.
-  // The active mode is highlighted; modes without a config screen yet are shown
-  // as placeholders and skipped during sequencing.
-  const configModes = MODES.filter((m) => modes.includes(m.id)).map((m) => m.id);
-  const configIndex = configModes.indexOf(activeMode); // current mode being configured
+  // location, address, modes, one step per mode with screens, then arrange
+  const stepNo = step === "location" ? 1 : step === "address" ? 2 : step === "transit" ? 3
+    : step === "subway" ? 4 + modeStep : step === "arrange" ? 4 + activeModes.length : 0;
 
   return (
     <div style={{ ...font, height: "100svh", backgroundColor: "#0b0b0b", color: "#fff", display: "flex", flexDirection: "column", overflow: "hidden" }}>
@@ -550,40 +554,10 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
         <img src={moovmiiLogo} alt="moovmii" style={{ height: step === "subway" ? "18px" : "22px", width: "auto" }} />
       </div>
 
-      {/* Domino's-style 2D chevron tracker: equal widths, white = current+completed */}
-      {!add && step === "subway" && configModes.length > 0 && (
-        <div style={{ padding: "8px 16px 0" }}>
-          <div style={{ display: "flex", alignItems: "stretch", gap: "3px", height: "26px" }}>
-            {configModes.map((id, i) => {
-              const done = i <= configIndex;
-              const first = i === 0;
-              const last = i === configModes.length - 1;
-              const CH = 10;
-              const clip = configModes.length === 1
-                ? undefined
-                : first
-                  ? `polygon(0 0, calc(100% - ${CH}px) 0, 100% 50%, calc(100% - ${CH}px) 100%, 0 100%)`
-                  : last
-                    ? `polygon(0 0, 100% 0, 100% 100%, 0 100%, ${CH}px 50%)`
-                    : `polygon(0 0, calc(100% - ${CH}px) 0, 100% 50%, calc(100% - ${CH}px) 100%, 0 100%, ${CH}px 50%)`;
-              return (
-                <div key={id} style={{
-                  flex: 1, minWidth: 0, clipPath: clip,
-                  backgroundColor: done ? "#ffffff" : "#2D2C31",
-                  borderRadius: configModes.length === 1 ? "6px" : "0",
-                  display: "flex", alignItems: "center", justifyContent: "center",
-                }}>
-                  <span style={{
-                    ...font, fontSize: "11px", fontWeight: 700, letterSpacing: "0.2px", textTransform: "uppercase",
-                    color: done ? "#000" : "#888",
-                    paddingLeft: first ? "0" : `${CH}px`, paddingRight: last ? "0" : `${CH}px`,
-                    whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-                  }}>{MODE_SHORT[id] || id}</span>
-                </div>
-              );
-            })}
-          </div>
-          <div style={{ height: "1px", backgroundColor: "#333", marginTop: "10px" }} />
+      {/* Each chosen mode is a step of its own; the total is known once modes are picked. */}
+      {!add && stepNo > 0 && (
+        <div style={{ ...font, textAlign: "center", fontSize: "12px", color: "#a8a8a8", paddingTop: "8px" }} data-testid="setup-step">
+          Step {stepNo}{step === "subway" || step === "arrange" ? ` of ${4 + activeModes.length}` : ""}
         </div>
       )}
 
@@ -886,31 +860,34 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
 
         {step === "arrange" && (() => {
           const list = arranged ?? [];
-          const spans = new Map(layoutTiles(list.map((t) => ({ id: t.key, growable: t.mode !== "citibike" }))).tiles.map((t) => [t.id, t.span]));
-          const over = list.length - MAX_TRANSIT_TILES;
+          const items = list.map(({ line, stop, direction }) => ({ line, stop, direction }));
+          const live = new Set(items.map(itemKey));
           return (
-            <StepBody title="Arrange your display" subtitle={`Items at the top get the biggest tiles. ${list.length} of ${MAX_TRANSIT_TILES}`}>
-              <div style={{ display: "flex", flexDirection: "column", gap: "8px", overflowY: "auto" }}>
-                {list.length < 2 && <Dim>Pick at least 2 items. Go back to add more.</Dim>}
-                {over > 0 && <Dim>{`Remove ${over} to fit the screen.`}</Dim>}
-                {list.map((t, i) => {
-                  const span = spans.get(t.key);
-                  return (
-                    <div key={t.key} style={{ ...rowStyle(false, 60), cursor: "default", gap: "10px", padding: "0 6px 0 14px" }}>
-                      {t.mode === "bus" ? <BusBadge name={t.lines[0]} />
-                        : t.mode === "citibike"
-                        ? <span style={{ ...font, fontSize: "10px", fontWeight: 700, borderRadius: "6px", padding: "3px 6px", backgroundColor: "#ac2a9e", color: "#fff", flexShrink: 0 }}>Citi Bike</span>
-                        : <RouteBadges adapter={(t.mode === "path" ? pathAdapter : subwayAdapter)()} routes={t.lines} />}
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: "15px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{t.title}</div>
-                        <div style={{ fontSize: "12px", color: "#999" }}>{t.sub}{span ? ` · ${span} tile${span > 1 ? "s" : ""}` : " · won't fit"}</div>
-                      </div>
-                      <button aria-label="Move up" disabled={i === 0} onClick={() => moveTile(i, -1)} style={arrowBtn(i === 0)}><ChevronUp className="w-5 h-5" /></button>
-                      <button aria-label="Move down" disabled={i === list.length - 1} onClick={() => moveTile(i, 1)} style={arrowBtn(i === list.length - 1)}><ChevronDown className="w-5 h-5" /></button>
-                      <button aria-label="Remove" onClick={() => removeTile(t.key)} style={arrowBtn(false)}><X className="w-5 h-5" /></button>
-                    </div>
-                  );
-                })}
+            <StepBody title={arrClockOpen ? "Clock & weather size" : "Arrange your display"} subtitle={arrClockOpen ? undefined : "Set each item's size and order. You can change this later."}>
+              <div style={{ overflowY: "auto", flex: 1, minHeight: 0 }} data-testid="arrange-scroll">
+                {arrClockOpen ? (
+                  <>
+                    <ClockSizeList clockSize={arrClock} onPick={(size) => { setArrClock(size); setArrClockOpen(false); }} />
+                    <button onClick={() => setArrClockOpen(false)} style={{ ...font, background: "none", border: "none", color: "#9a9a9a", fontSize: "15px", fontWeight: 600, padding: "14px 4px", cursor: "pointer" }}>Back to items</button>
+                  </>
+                ) : (
+                  <>
+                    <button onClick={() => setArrClockOpen(true)} style={{ ...rowStyle(false, 52), justifyContent: "space-between" }} data-testid="button-clock-size">
+                      <span style={{ fontSize: "15px", fontWeight: 700 }}>Clock & weather size</span>
+                      <span style={{ fontSize: "13px", color: "#999" }}>{clockName(arrClock)} ›</span>
+                    </button>
+                    <ItemsView noAdd items={items} tileMode saved sizes={arrSizes} clockSize={arrClock} hiddenKeys={arrHidden.filter((k) => live.has(k))} onAdd={() => {}}
+                      onSize={(t, v) => setArrSizes((prev) => { const next = { ...prev }; if (v) next[itemKey(t)] = v; else delete next[itemKey(t)]; return next; })}
+                      onHide={(t, hide) => setArrHidden((prev) => (hide ? [...prev.filter((k) => k !== itemKey(t)), itemKey(t)] : prev.filter((k) => k !== itemKey(t))))}
+                      onChange={(next) => {
+                        const kept = next.map((t) => list.find((d) => itemKey(d) === itemKey(t))).filter(Boolean) as TileDraft[];
+                        const gone = list.filter((d) => !kept.includes(d)).map((d) => d.key);
+                        if (gone.length) setRemovedKeys((r) => [...r, ...gone]);
+                        setArranged(kept);
+                        return true;
+                      }} />
+                  </>
+                )}
               </div>
             </StepBody>
           );
@@ -982,7 +959,7 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
     if (saving) return true;
     if (step === "location") return !locationType;
     if (step === "transit") return modes.length === 0;
-    if (step === "arrange") { const n = arranged?.length ?? 0; return n < 2 || n > MAX_TRANSIT_TILES; }
+    if (step === "arrange") { const n = arranged?.length ?? 0; return arrClockOpen || n < 2 || n > MAX_ITEMS; }
     // Citibike boroughs: pick one (tapping auto-advances), so Next is inert here.
     if (step === "subway" && BESPOKE.includes(activeMode)) return subPhase === "lines";
     if (step === "subway" && subPhase === "lines") return selectedLines.length === 0;
@@ -993,7 +970,7 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
 // --- small components / helpers ---
 // MTA-style bus route badge: white route number on a blue box (Select Bus
 // Service routes in light blue).
-function BusBadge({ name }: { name: string }) {
+export function BusBadge({ name }: { name: string }) {
   const sbs = /SBS|\+/.test(name);
   return (
     <span style={{ ...font, display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: "40px", height: "26px", padding: "0 6px", borderRadius: "5px", backgroundColor: sbs ? "#00ADEF" : "#0039A6", color: "#fff", fontWeight: 700, fontSize: "13px", flexShrink: 0, whiteSpace: "nowrap" }}>
@@ -1002,9 +979,6 @@ function BusBadge({ name }: { name: string }) {
   );
 }
 type TileDraft = { key: string; line: string; stop: string; direction: string; mode: "subway" | "path" | "citibike" | "bus"; title: string; sub: string; lines: string[] };
-const arrowBtn = (disabled: boolean): React.CSSProperties => ({
-  background: "none", border: "none", color: "#fff", opacity: disabled ? 0.25 : 1, padding: "8px 5px", cursor: disabled ? "default" : "pointer", flexShrink: 0,
-});
 function rowStyle(selected: boolean, h = 54): React.CSSProperties {
   return { ...font, width: "100%", minHeight: `${h}px`, borderRadius: "14px", backgroundColor: selected ? "#2a2a2e" : "#1c1c1f", border: `2px solid ${selected ? YELLOW : "transparent"}`, display: "flex", alignItems: "center", gap: "14px", padding: "0 16px", cursor: "pointer", color: "#fff" };
 }

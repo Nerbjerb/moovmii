@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from "react";
+import { useHoldToReset } from "@/lib/holdReset";
 import { useQuery, useQueries } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { usePressScroll } from "@/hooks/use-press-scroll";
@@ -162,6 +163,7 @@ export default function Kiosk() {
     localStorage.removeItem("kioskResolution");
     window.location.replace("/");
   }
+  const holdReset = useHoldToReset(); // hold the clock 5 s: back to the default screen size
   const mainRef = useRef<HTMLDivElement>(null);
   usePressScroll(mainRef);
 
@@ -1105,6 +1107,7 @@ export default function Kiosk() {
                   ...(isEditMode ? { boxShadow: '0 0 0 3px #FFFFFF' } : {})
                 }}
                 onClick={() => isEditMode && setLocation('/clock-settings')}
+                {...holdReset}
                 data-testid="clock-edit-area"
               >
                 <ClockDisplay

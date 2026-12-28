@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, ChevronUp, ChevronDown, X, Plus, Search, Check } from "lucide-react";
 import { SetupFlow, type SetupAddHost } from "@/pages/Setup";
 import { pathDirLabel } from "@/lib/pathSuggest";
-import { describe, useItemNames, summarize, counterLine, MiniGrid, SizeButtons, HideButton, placeText, CLOCK_OPTIONS, clockName, clockOnlyLayout, itemKey, parseJson, type Item, type Sizes } from "@/lib/displayItems";
+import { describe, useItemNames, summarize, counterLine, MiniGrid, SizeButtons, HideButton, placeText, sectionsOf, moveInSection, reorderForHide, SectionHeading, CLOCK_OPTIONS, clockName, clockOnlyLayout, itemKey, parseJson, type Item, type Sizes } from "@/lib/displayItems";
 import { FERRY_LINES, FERRY_LINE_MAP } from "@/lib/ferryConfig";
 import { TIME_OPTIONS, formatTime12, DEFAULT_SCREEN_DIM } from "@/lib/screenDim";
 import { pathRouteShort, pathRouteColors } from "@shared/stopMetadata";
@@ -304,23 +304,7 @@ export default function Edit() {
           sizes={sizes} clockSize={clockSize} hiddenKeys={hiddenKeys} onSize={setSize} onHide={setHide} onChange={setItems} onAdd={go} />
       )}
 
-      {view === "clock" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginTop: "12px" }}>
-          <p style={{ ...font, fontSize: "14px", color: "#9a9a9a", margin: "0 0 4px", lineHeight: 1.4 }}>Blue is the clock and weather. If your transportation does not fill the rest of the screen, the clock grows to use the space.</p>
-          {CLOCK_OPTIONS.map((o) => (
-            <button key={o.size} onClick={() => save({ extra: { clockSize: o.size } })} aria-pressed={clockSize === o.size} data-testid={`clock-size-${o.size}`}
-              style={{ ...rowBox, minHeight: "82px", gap: "16px", cursor: "pointer", textAlign: "left", border: `2px solid ${clockSize === o.size ? "#fff" : "transparent"}` }}>
-              <div style={{ backgroundColor: "#000", borderRadius: "8px", padding: "8px" }}>
-                {o.size === 0 ? <div style={{ ...font, width: 118, height: 53, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "13px", color: "#9a9a9a" }}>Fits itself</div> : <MiniGrid layout={clockOnlyLayout(o.size)} scale={1.25} clockOnly />}
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ ...font, fontSize: "16px", fontWeight: 700 }}>{o.name}</div>
-                <div style={{ ...font, fontSize: "12px", color: "#999", marginTop: "3px", lineHeight: 1.35 }}>{o.detail}</div>
-              </div>
-            </button>
-          ))}
-        </div>
-      )}
+      {view === "clock" && <ClockSizeList clockSize={clockSize} onPick={(size) => save({ extra: { clockSize: size } })} />}
 
       {view === "add:ferry" && <FerryAdd onAdd={(t) => addItems([t])} />}
       {view === "add:driving" && (
@@ -390,23 +374,42 @@ export default function Edit() {
 }
 
 // ---- What's on the display ----
-function ItemsView({ items, tileMode, saved, sizes, clockSize, hiddenKeys, onSize, onHide, onChange, onAdd }: {
-  items: Item[]; tileMode: boolean; saved: boolean; sizes: Sizes; clockSize: number; hiddenKeys: string[];
+// The clock and weather size choices (also the last step of first-time setup).
+export function ClockSizeList({ clockSize, onPick }: { clockSize: number; onPick: (size: (typeof CLOCK_OPTIONS)[number]["size"]) => void }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginTop: "12px" }}>
+      <p style={{ ...font, fontSize: "14px", color: "#9a9a9a", margin: "0 0 4px", lineHeight: 1.4 }}>Blue is the clock and weather. If your transportation does not fill the rest of the screen, the clock grows to use the space.</p>
+      {CLOCK_OPTIONS.map((o) => (
+        <button key={o.size} onClick={() => onPick(o.size)} aria-pressed={clockSize === o.size} data-testid={`clock-size-${o.size}`}
+          style={{ ...rowBox, minHeight: "82px", gap: "16px", cursor: "pointer", textAlign: "left", border: `2px solid ${clockSize === o.size ? "#fff" : "transparent"}` }}>
+          <div style={{ backgroundColor: "#000", borderRadius: "8px", padding: "8px" }}>
+            {o.size === 0 ? <div style={{ ...font, width: 118, height: 53, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "13px", color: "#9a9a9a" }}>Fits itself</div> : <MiniGrid layout={clockOnlyLayout(o.size)} scale={1.25} clockOnly />}
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ ...font, fontSize: "16px", fontWeight: 700 }}>{o.name}</div>
+            <div style={{ ...font, fontSize: "12px", color: "#999", marginTop: "3px", lineHeight: 1.35 }}>{o.detail}</div>
+          </div>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// The item list: sizes, Hide / Show, order and removal, under Visible and
+// Hidden. noAdd: first-time setup shows it without the Add menu.
+export function ItemsView({ items, tileMode, saved, sizes, clockSize, hiddenKeys, onSize, onHide, onChange, onAdd, noAdd }: {
+  items: Item[]; tileMode: boolean; saved: boolean; sizes: Sizes; clockSize: number; hiddenKeys: string[]; noAdd?: boolean;
   onHide: (t: Item, hide: boolean) => void;
   onSize: (t: Item, v: TileSize | undefined) => void; onChange: (next: Item[]) => boolean; onAdd: (v: View) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const names = useItemNames(items);
   const sum = useMemo(() => summarize(items, sizes, clockSize, hiddenKeys), [items, sizes, clockSize, hiddenKeys]);
-  const move = (i: number, by: -1 | 1) => {
-    const j = i + by;
-    if (j < 0 || j >= items.length) return;
-    const next = [...items];
-    [next[i], next[j]] = [next[j], next[i]];
-    onChange(next);
-  };
+  const move = (i: number, by: -1 | 1) => { const next = moveInSection(items, sum, i, by); if (next) onChange(next); };
+  const sec = sectionsOf(sum, items.length);
+  // Hiding sends the item to the end of Hidden; showing, to the end of Visible.
+  const hide = (i: number, h: boolean) => { const t = items[i]; if (onChange(reorderForHide(items, sum, i, h))) onHide(t, h); };
   const full = items.length >= MAX_ITEMS;
-  const firstHidden = sum.firstHidden;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}>
       <div style={{ borderRadius: "14px", border: "1px solid #3a3a3f", padding: "12px", display: "flex", alignItems: "center", gap: "14px" }} data-testid="tile-counter">
@@ -417,18 +420,18 @@ function ItemsView({ items, tileMode, saved, sizes, clockSize, hiddenKeys, onSiz
         </div>
       </div>
       {!tileMode && <Note>This tablet uses the older row layout. These are the items it shows now; changing them here switches it to the tile layout.</Note>}
-      {items.length < MIN_ITEMS && <Note>The display needs at least {MIN_ITEMS} items. Add {MIN_ITEMS - items.length} more to save.</Note>}
+      {items.length < MIN_ITEMS && <Note>{noAdd ? `The display needs at least ${MIN_ITEMS} items. Go back to add more.` : `The display needs at least ${MIN_ITEMS} items. Add ${MIN_ITEMS - items.length} more to save.`}</Note>}
       {!saved && items.length >= MIN_ITEMS && !tileMode && <Note>Not saved to the tablet yet. Make a change to save.</Note>}
-      {items.map((t, i) => {
+      {items.length > 0 && <SectionHeading kind="visible" empty={sec.visible.length === 0} />}
+      {items.length > 0 && [...sec.visible, -1, ...sec.hidden].map((i) => {
+        if (i < 0) return <SectionHeading key="hidden-heading" kind="hidden" empty={sec.hidden.length === 0} />;
+        const t = items[i];
+        const list = sum.hidden.has(i) ? sec.hidden : sec.visible;
+        const first = list[0] === i, last = list[list.length - 1] === i;
         const d = describe(t, names);
         const isHidden = sum.hidden.has(i);
         return (
           <div key={itemKey(t)}>
-            {i === firstHidden && (
-              <div style={{ ...font, fontSize: "12px", fontWeight: 700, letterSpacing: "1px", textTransform: "uppercase", color: "#a8a8a8", margin: "8px 0 8px" }} data-testid="hidden-divider">
-                Hidden · swipe a tile on the display to see these
-              </div>
-            )}
             <div style={{ borderRadius: "14px", backgroundColor: "#1c1c1f", padding: "8px 4px 10px 12px" }} data-testid={`edit-item-${i}`} data-hidden={isHidden ? "1" : "0"}>
               <div style={{ display: "flex", alignItems: "center", gap: "10px", opacity: isHidden ? 0.7 : 1 }}>
                 {d.badge}
@@ -436,21 +439,21 @@ function ItemsView({ items, tileMode, saved, sizes, clockSize, hiddenKeys, onSiz
                   <div style={{ ...font, fontSize: "15px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{d.title}</div>
                   <div style={{ ...font, fontSize: "12px", color: "#999" }} data-testid={`text-item-size-${i}`}>{d.sub}{placeText(sum, i)}</div>
                 </div>
-                <button aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)} style={iconButton(i === 0)}><ChevronUp className="w-5 h-5" /></button>
-                <button aria-label="Move down" disabled={i === items.length - 1} onClick={() => move(i, 1)} style={iconButton(i === items.length - 1)}><ChevronDown className="w-5 h-5" /></button>
+                <button aria-label="Move up" disabled={first} onClick={() => move(i, -1)} style={iconButton(first)}><ChevronUp className="w-5 h-5" /></button>
+                <button aria-label="Move down" disabled={last} onClick={() => move(i, 1)} style={iconButton(last)}><ChevronDown className="w-5 h-5" /></button>
                 <button aria-label="Remove" disabled={items.length <= MIN_ITEMS} onClick={() => onChange(items.filter((_, k) => k !== i))} style={iconButton(items.length <= MIN_ITEMS)} data-testid={`button-remove-item-${i}`}><X className="w-5 h-5" /></button>
               </div>
               <div style={{ marginTop: "8px", paddingRight: "8px", display: "flex", gap: "8px" }}>
                 <div style={{ flex: 1, minWidth: 0 }}><SizeButtons value={sizes[itemKey(t)]} onChange={(v) => onSize(t, v)} testId={`size-${i}`} /></div>
-                <HideButton hidden={sum.byChoice.has(i)} disabled={!tileMode || (!sum.byChoice.has(i) && sum.visibleChoices <= 1)} onChange={(h) => onHide(t, h)} width={64} height={44} testId={`button-hide-${i}`} />
+                <HideButton hidden={sum.byChoice.has(i)} disabled={!tileMode || (!sum.byChoice.has(i) && sum.visibleChoices <= 1)} onChange={(h) => hide(i, h)} width={64} height={44} testId={`button-hide-${i}`} />
               </div>
             </div>
           </div>
         );
       })}
-      {items.length <= MIN_ITEMS && items.length > 0 && <Hint>The display keeps at least {MIN_ITEMS} items, so add one before removing another.</Hint>}
+      {!noAdd && items.length <= MIN_ITEMS && items.length > 0 && <Hint>The display keeps at least {MIN_ITEMS} items, so add one before removing another.</Hint>}
 
-      {!adding ? (
+      {noAdd ? null : !adding ? (
         <button disabled={full} onClick={() => setAdding(true)} style={{ ...primaryButton(full), marginTop: "8px", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px" }} data-testid="button-add-item">
           <Plus className="w-5 h-5" /> {full ? `You have the most items a display can save (${MAX_ITEMS})` : "Add an item"}
         </button>

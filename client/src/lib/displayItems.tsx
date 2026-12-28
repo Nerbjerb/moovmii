@@ -184,3 +184,45 @@ export const clockOnlyLayout = (size: 0 | ClockSize): TileLayout => {
   const clock = s === 6 ? { row: 2, col: 0, colSpan: 3, rowSpan: 2 } : s === 3 ? { row: 3, col: 0, colSpan: 3, rowSpan: 1 } : { row: 3, col: 3 - s, colSpan: s, rowSpan: 1 };
   return { tiles: [], blanks: [], overflow: [], clock: { ...clock, size: s } };
 };
+
+// ---- Visible / Hidden sections ----
+// The list is shown in two parts: what is on screen, then what is not (hidden
+// on purpose, or no room). Both keep the user's order.
+export function sectionsOf(sum: ReturnType<typeof summarize>, count: number) {
+  const visible: number[] = [], hidden: number[] = [];
+  for (let i = 0; i < count; i++) (sum.hidden.has(i) ? hidden : visible).push(i);
+  return { visible, hidden };
+}
+// Move an item one place within its own section.
+export function moveInSection<T>(items: T[], sum: ReturnType<typeof summarize>, i: number, by: -1 | 1): T[] | null {
+  const { visible, hidden } = sectionsOf(sum, items.length);
+  const sec = sum.hidden.has(i) ? hidden : visible;
+  const j = sec[sec.indexOf(i) + by];
+  if (j === undefined) return null;
+  const next = [...items];
+  [next[i], next[j]] = [next[j], next[i]];
+  return next;
+}
+// Where an item goes when it is hidden (end of the list, so last under Hidden)
+// or shown again (just after the last item that is on screen).
+export function reorderForHide<T>(items: T[], sum: ReturnType<typeof summarize>, i: number, hide: boolean): T[] {
+  const next = items.filter((_, k) => k !== i);
+  if (hide) return [...next, items[i]];
+  let at = 0;
+  items.forEach((_, k) => { if (k !== i && !sum.hidden.has(k)) at = next.indexOf(items[k]) + 1; });
+  next.splice(at, 0, items[i]);
+  return next;
+}
+const SECTION_TEXT = {
+  visible: ["Visible", "These transportation items are always visible on your display"],
+  hidden: ["Hidden", "These transportation items are hidden, and can be temporarily displayed by swiping on any on-screen item"],
+} as const;
+export function SectionHeading({ kind, empty }: { kind: "visible" | "hidden"; empty?: boolean }) {
+  return (
+    <div style={{ ...font, margin: kind === "hidden" ? "10px 2px 2px" : "4px 2px 2px", flexShrink: 0 }} data-testid={`section-${kind}`}>
+      <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: 1, textTransform: "uppercase", color: "#fff" }}>{SECTION_TEXT[kind][0]}</div>
+      <div style={{ fontSize: 12.5, color: "#a8a8a8", lineHeight: 1.35, marginTop: 2 }}>{SECTION_TEXT[kind][1]}</div>
+      {empty && <div style={{ fontSize: 13, color: "#777", marginTop: 8 }} data-testid={`section-${kind}-empty`}>{kind === "hidden" ? "Nothing hidden" : "Nothing visible"}</div>}
+    </div>
+  );
+}

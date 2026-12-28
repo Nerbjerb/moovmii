@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { layoutTiles, type ClockSize, type TileSize } from "@shared/tileLayout";
 import { COL_X, ROW_Y, LABEL_Y, font, spanWidth } from "./parts";
 import { TrainTile, CitibikeTile, DrivingTile, type TrainData, type CitibikeData, type DrivingData } from "./TransitTiles";
+import { useHoldToReset } from "@/lib/holdReset";
 import ClockWeatherBlock, { type TileWeather } from "./ClockWeatherBlock";
 import AlertPanel from "./AlertPanel";
 
@@ -33,6 +34,7 @@ export default function TileScreen({ items, weather, clock24 = false, clockSize,
   const byId = new Map(items.map((i) => [i.id, i]));
   const hidden = layout.overflow;
   const { clock } = layout;
+  const holdReset = useHoldToReset(); // hold the clock 5 s: back to the default screen size
 
   // Per tile: 0 = its own item, n = the nth hidden item.
   const [swaps, setSwaps] = useState<Record<string, number>>({});
@@ -111,7 +113,7 @@ export default function TileScreen({ items, weather, clock24 = false, clockSize,
           </div>
         );
       })}
-      <div style={{ position: "absolute", left: COL_X[clock.col], top: ROW_Y[clock.row] }}>
+      <div {...holdReset} data-testid="clock-hold-area" style={{ position: "absolute", left: COL_X[clock.col], top: ROW_Y[clock.row], touchAction: "none", userSelect: "none", WebkitUserSelect: "none" }}>
         <ClockWeatherBlock size={clock.size} rows={clock.rowSpan} clock24={clock24} weather={weather} />
       </div>
       {alertFor && alertLines.length > 0 && <AlertPanel line={alertFor.line} bus={alertFor.bus} descriptions={alertLines} onClose={() => setAlertFor(null)} />}

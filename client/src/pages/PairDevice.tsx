@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { QRCodeSVG } from "qrcode.react";
+import { Smartphone, Tablet } from "lucide-react";
 import { getDeviceId } from "@/lib/deviceId";
 import moovmiiLogo from "@assets/moovmii logo v2 (White).png";
 
 // Tablet pairing screen. Shown after the native WiFi step while the device is
 // unpaired: it registers the device, displays a 6-digit code + QR, auto-refreshes
 // the code before it expires, and polls until a phone claims it — then advances
-// to the kiosk.
+// to the kiosk. It also offers setup on the tablet itself (pages/TabletSetup.tsx).
 const font = { fontFamily: "Helvetica, Arial, sans-serif" };
 const scaleMap: Record<string, number> = { "800x480": 1, "1024x600": 1.25, "1280x800": 1.6, "1920x1080": 2.25 };
 const TOKEN_KEY = "moovmii_device_token";
@@ -108,42 +109,32 @@ export default function PairDevice() {
     <div className="min-h-screen bg-black flex flex-col items-center justify-center p-8 fullscreen-wrapper">
       <div className="relative fullscreen-container" style={{ transform: `scale(${kioskScale})`, transformOrigin: "center center" }}>
         <main className="bg-black relative" style={{ width: "800px", height: "480px", overflow: "hidden" }}>
-          {/* Title */}
-          <div className="absolute top-[26px] left-0 right-0 flex justify-center">
-            <span style={{ ...font, fontSize: "34px", fontWeight: 400, color: "#ffffff" }}>Pair Device</span>
-          </div>
-
-          {/* Left: enter a code */}
-          <div style={{ position: "absolute", left: "40px", top: "118px", width: "312px", textAlign: "center" }}>
-            <div style={{ ...font, fontSize: "30px", fontWeight: 400, color: "#ffffff" }}>Use a Code</div>
-            <div style={{ ...font, fontSize: "15px", color: "#b9b9b9", marginTop: "16px", lineHeight: 1.4 }}>
-              Enter the six-digit code<br />at {PAIR_DISPLAY_URL}
+          <div style={{ ...font, fontSize: "24px", fontWeight: 700, color: "#ffffff", padding: "16px 0 12px", textAlign: "center" }}>Set Up Your moovmii</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "16px", padding: "0 20px", height: "372px", boxSizing: "border-box" }}>
+            {/* Left: on a phone, by QR or code */}
+            <div style={{ ...font, borderRadius: "16px", backgroundColor: "#2D2C31", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "10px", padding: "14px", textAlign: "center", color: "#fff" }}>
+              <div style={{ backgroundColor: "#ffffff", padding: "9px", borderRadius: "8px", lineHeight: 0 }}>
+                <QRCodeSVG value={qrValue} size={138} level="M" />
+              </div>
+              <div style={{ fontSize: "19px", fontWeight: 700, display: "flex", alignItems: "center", gap: "8px" }}><Smartphone style={{ width: 21, height: 21 }} /> On Your Phone</div>
+              <div style={{ fontSize: "14px", color: "#c8c8c8", lineHeight: 1.4 }}>Scan the code, or go to {PAIR_DISPLAY_URL} and enter</div>
+              <div style={{ fontSize: "34px", fontWeight: 700, letterSpacing: "2px", lineHeight: 1 }} data-testid="text-pair-code">
+                {code ? `${code.slice(0, 3)} ${code.slice(3)}` : "––– –––"}
+              </div>
             </div>
-            <div style={{
-              marginTop: "30px", height: "74px", borderRadius: "14px", backgroundColor: "#2b2b2e",
-              display: "flex", alignItems: "center", justifyContent: "center",
-            }}>
-              <span style={{ ...font, fontSize: "46px", fontWeight: 500, color: "#ffffff", letterSpacing: "3px" }}>
-                {code ? `${code.slice(0, 3)}-${code.slice(3)}` : "– – – - – – –"}
-              </span>
+            {/* Right: on the tablet itself */}
+            <div style={{ ...font, borderRadius: "16px", backgroundColor: "#2D2C31", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "14px", padding: "14px", textAlign: "center", color: "#fff" }}>
+              <Tablet style={{ width: 84, height: 84 }} strokeWidth={1.5} />
+              <div style={{ fontSize: "19px", fontWeight: 700 }}>On This Screen</div>
+              <div style={{ fontSize: "14px", color: "#c8c8c8", lineHeight: 1.4, maxWidth: "270px" }}>Answer the same questions here by tapping. Nothing to scan.</div>
+              <button onClick={() => setLocation("/setup-here")} data-testid="button-setup-here"
+                style={{ ...font, height: "46px", padding: "0 26px", borderRadius: "23px", border: "none", backgroundColor: "#fff", color: "#000", fontSize: "17px", fontWeight: 700, cursor: "pointer" }}>Set Up Here</button>
             </div>
-          </div>
-
-          {/* Center: divider + Or */}
-          <div style={{ position: "absolute", left: "400px", top: "96px", bottom: "72px", transform: "translateX(-50%)", display: "flex", flexDirection: "column", alignItems: "center" }}>
-            <div style={{ flex: 1, width: "1px", backgroundColor: "#4a4a4a" }} />
-            <span style={{ ...font, fontSize: "22px", color: "#ffffff", margin: "14px 0" }}>Or</span>
-            <div style={{ flex: 1, width: "1px", backgroundColor: "#4a4a4a" }} />
-          </div>
-
-          {/* Right: QR */}
-          <div style={{ position: "absolute", right: "64px", top: "122px", backgroundColor: "#ffffff", padding: "12px", borderRadius: "4px", lineHeight: 0 }}>
-            <QRCodeSVG value={qrValue} size={212} level="M" />
           </div>
 
           {/* Bottom: logo */}
-          <div className="absolute bottom-[18px] left-0 right-0 flex justify-center">
-            <img src={moovmiiLogo} alt="moovmii" style={{ height: "20px", width: "auto" }} />
+          <div className="absolute bottom-[12px] left-0 right-0 flex justify-center">
+            <img src={moovmiiLogo} alt="moovmii" style={{ height: "16px", width: "auto" }} />
           </div>
         </main>
       </div>

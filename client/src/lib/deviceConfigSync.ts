@@ -3,6 +3,7 @@ import { getSettings, getPreferences, getFavorites, getTiles } from "./localStor
 import { getScreenDimSettings, saveScreenDimSettings } from "./screenDim";
 import { getDrivingLocations, saveDrivingLocations } from "./drivingLocations";
 import { hasDeviceControls, shellInfo } from "./shell";
+import { getOnboardingProfile } from "./onboarding";
 import type { DeviceExtra } from "@shared/deviceExtra";
 
 // Device config sync (tablet side). When this device is paired, its config is
@@ -32,6 +33,9 @@ export function getDeviceToken(): string | null {
 export async function syncDeviceConfig(): Promise<boolean> {
   const token = getDeviceToken();
   if (!token) return false; // not a paired tablet
+  // Setup done on this tablet has not reached the server yet: send it before
+  // reading, or the server's older copy would replace it.
+  if (localStorage.getItem(SETUP_PENDING_KEY) === "1" && !(await saveSetupToServer())) return false;
   try {
     const stateRes = await fetch("/api/device/state", { headers: { "x-device-token": token } });
     if (!stateRes.ok) return false;
@@ -129,7 +133,7 @@ export type EditCode = { code: string; expiresAt: string };
 export type EditStartResult = { ok: true; token: string; edit: EditCode } | { ok: false; reason: "offline" | "needs-setup" };
 
 // Send this tablet's own copy of its config to the server.
-async function uploadLocalConfig(token: string): Promise<Response> {
+async function uploadLocalConfig(token: string, onboarding?: Record<string, unknown>): Promise<Response> {
   const id = getDeviceId();
   const st = getSettings(id);
   const commute = localStorage.getItem(COMMUTE_KEY);
@@ -152,8 +156,35 @@ async function uploadLocalConfig(token: string): Promise<Response> {
         favorites: getFavorites(id).map(item),
         preferences: getPreferences(id).map((p) => ({ row: p.row, ...item(p) })),
         tiles: getTiles(id).map(item),
+        ...(onboarding ? { onboarding } : {}),
       }),
     });
+}
+
+// After first-time setup done on the tablet itself: the tablet's storage already
+// holds the result; this gives the server the same (with the address, which sets
+// the weather location) so phone editing works later. If it cannot be reached
+// now, it is retried at the next sync.
+const SETUP_PENDING_KEY = "moovmii_setup_pending";
+export async function saveSetupToServer(): Promise<boolean> {
+  localStorage.setItem(SETUP_PENDING_KEY, "1");
+  try {
+    const token = await ensureDeviceToken();
+    if (!token) return false;
+    const o = getOnboardingProfile();
+    const up = await uploadLocalConfig(token, {
+      locationType: o.locationType ?? null, otherLabel: o.otherLabel ?? null, address: o.address ?? null,
+      lat: o.lat ?? null, lon: o.lon ?? null, modes: o.modes ?? [], completedAt: new Date().toISOString(),
+    });
+    if (!up.ok) return false;
+    const { configVersion } = await up.json();
+    localStorage.setItem(UPLOADED_KEY, "1");
+    localStorage.setItem(SYNCED_VERSION_KEY, String(configVersion));
+    localStorage.removeItem(SETUP_PENDING_KEY);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // After a change made on the tablet's own settings screens: keep the server copy

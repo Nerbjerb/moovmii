@@ -23,6 +23,7 @@ import Onboarding from "@/pages/Onboarding";
 import PairDevice from "@/pages/PairDevice";
 import Pair from "@/pages/Pair";
 import Setup from "@/pages/Setup";
+import TabletSetup from "@/pages/TabletSetup";
 import Edit from "@/pages/Edit";
 import DisplayItems from "@/pages/DisplayItems";
 import TilesPreview from "@/pages/TilesPreview";
@@ -49,6 +50,7 @@ function Router() {
       <Route path="/pair-device" component={PairDevice} />
       <Route path="/pair" component={Pair} />
       <Route path="/setup/:id" component={Setup} />
+      <Route path="/setup-here" component={TabletSetup} />
       <Route path="/edit" component={Edit} />
       <Route path="/display-items" component={DisplayItems} />
       <Route path="/tiles-preview" component={TilesPreview} />

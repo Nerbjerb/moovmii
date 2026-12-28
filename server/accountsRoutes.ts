@@ -382,8 +382,9 @@ export function registerAccountRoutes(app: Express) {
   // are only stored on the tablet until this runs.
   app.put("/api/device/config", requireDevice, async (req, res) => {
     try {
-      const { settings, extra, favorites, preferences, tiles } = req.body || {};
-      await writeDeviceConfig(req.device!.id, { settings, extra, favorites, preferences, tiles }, { fromTablet: true });
+      // onboarding: sent only when setup was done on the tablet itself
+      const { settings, extra, favorites, preferences, tiles, onboarding } = req.body || {};
+      await writeDeviceConfig(req.device!.id, { settings, extra, favorites, preferences, tiles, onboarding }, { fromTablet: true });
       const [dev] = await db.select({ v: devices.configVersion }).from(devices).where(eq(devices.id, req.device!.id)).limit(1);
       res.json({ configVersion: dev?.v ?? 0 });
     } catch (e) {
