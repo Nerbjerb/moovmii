@@ -352,8 +352,37 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // APK downloads: redirect to GitHub Release assets — the shell APKs are too
   // large for the git repo (>100MB), so releases host the binaries and this
   // route keeps a stable app.moovmii.com/downloads/... URL for tablets/QR provisioning
-  app.get(["/downloads/:file", "/download/:file"], (req, res) => {
-    res.redirect(302, `https://github.com/Nerbjerb/moovmii/releases/latest/download/${encodeURIComponent(req.params.file)}`);
+  // The file is streamed through this server, not redirected: GitHub's
+  // certificate chain (Let's Encrypt / ISRG roots since 2026-12-27) is not
+  // trusted by the old Android on the tablets, so a redirect to github.com
+  // ends in a certificate error there.
+  app.get(["/downloads/:file", "/download/:file"], async (req, res) => {
+    const file = req.params.file;
+    if (!/^[A-Za-z0-9._-]{1,80}$/.test(file)) return res.status(400).send("Bad file name");
+    const upstreamAbort = new AbortController();
+    res.on("close", () => upstreamAbort.abort());
+    try {
+      const headers: Record<string, string> = {};
+      if (typeof req.headers.range === "string") headers.Range = req.headers.range;
+      const r = await fetch(`https://github.com/Nerbjerb/moovmii/releases/latest/download/${file}`, {
+        headers,
+        signal: upstreamAbort.signal,
+      });
+      if (!r.ok || !r.body) return res.status(r.status === 404 ? 404 : 502).send("Download not available");
+      res.status(r.status);
+      for (const h of ["content-length", "content-range", "accept-ranges", "etag", "last-modified"]) {
+        const v = r.headers.get(h);
+        if (v) res.setHeader(h, v);
+      }
+      res.setHeader("Content-Type", file.endsWith(".apk") ? "application/vnd.android.package-archive" : (r.headers.get("content-type") || "application/octet-stream"));
+      res.setHeader("Content-Disposition", `attachment; filename="${file}"`);
+      res.setHeader("Cache-Control", "no-store");
+      const { Readable } = await import("stream");
+      Readable.fromWeb(r.body as any).on("error", () => res.destroy()).pipe(res);
+    } catch (err) {
+      if (!res.headersSent) res.status(502).send("Download not available");
+      else res.destroy();
+    }
   });
 
   // Bare /downloads: a zero-JS listing page — must render on the ancient
@@ -367,8 +396,6 @@ h1{font-size:22px}a{display:block;background:#2D2C31;color:#FFD200;text-decorati
 p{color:#888;font-size:13px}</style></head>
 <body><h1>moovmii Kiosk Downloads</h1>
 <a href="/downloads/app-armeabi-v7a-debug.apk">Kiosk shell &mdash; 32-bit ARM (armeabi-v7a)</a>
-<a href="/downloads/app-arm64-v8a-debug.apk">Kiosk shell &mdash; 64-bit ARM (arm64-v8a)</a>
-<p>Not sure which? Batch 1 tablets use the 32-bit ARM version. If install fails with a parse error, try the other.</p>
 </body></html>`);
   });
 
