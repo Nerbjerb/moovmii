@@ -117,4 +117,22 @@ assert.deepEqual(drawWith([P("cb", 3, false), P("dr", 2, false)], { clockSize: 3
 // With nothing pinned and no clock choice, the original table still applies.
 assert.equal(layoutTiles(trains(4)).tiles.map((t) => t.span).join(""), "3331");
 
+// Items hidden on purpose take no tiles; the rest lay out as if they were gone.
+{
+  const list = trains(4).map((t, i) => (i === 1 ? { ...t, hidden: true } : t));
+  const l = layoutTiles(list);
+  assert.deepEqual(l.tiles.map((t) => t.id), ["t1", "t3", "t4"]);
+  assert.equal(l.tiles.map((t) => t.span).join(""), layoutTiles(trains(3)).tiles.map((t) => t.span).join(""));
+  assert.deepEqual(l.overflow, ["t2"]);
+}
+// Chosen and not-fitting hidden items are listed together in the user's order.
+{
+  const list = trains(13).map((t, i) => (i === 0 ? { ...t, hidden: true } : t));
+  const l = layoutTiles(list, { clockSize: 1 });
+  assert.deepEqual(l.overflow, ["t1", "t13"]);
+  assert.equal(l.tiles.length, 11);
+}
+// Everything hidden: only the clock is left.
+assert.equal(layoutTiles(trains(2).map((t) => ({ ...t, hidden: true }))).tiles.length, 0);
+
 console.log("tileLayout: all checks passed");

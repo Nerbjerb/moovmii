@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, ChevronUp, ChevronDown, X, Plus, Search, Check } from "lucide-react";
 import { SetupFlow, type SetupAddHost } from "@/pages/Setup";
 import { pathDirLabel } from "@/lib/pathSuggest";
-import { describe, useItemNames, summarize, counterLine, MiniGrid, SizeButtons, CLOCK_OPTIONS, clockName, clockOnlyLayout, itemKey, parseJson, type Item, type Sizes } from "@/lib/displayItems";
+import { describe, useItemNames, summarize, counterLine, MiniGrid, SizeButtons, HideButton, placeText, CLOCK_OPTIONS, clockName, clockOnlyLayout, itemKey, parseJson, type Item, type Sizes } from "@/lib/displayItems";
 import { FERRY_LINES, FERRY_LINE_MAP } from "@/lib/ferryConfig";
 import { TIME_OPTIONS, formatTime12, DEFAULT_SCREEN_DIM } from "@/lib/screenDim";
 import { pathRouteShort, pathRouteColors } from "@shared/stopMetadata";
@@ -225,6 +225,12 @@ export default function Edit() {
   const places = cfg.extra.drivingLocations ?? [];
   const sizes: Sizes = cfg.extra.tileSizes ?? {};
   const clockSize = cfg.extra.clockSize ?? 0;
+  const hiddenKeys: string[] = cfg.extra.hiddenTiles ?? [];
+  const setHide = (t: Item, hide: boolean) => {
+    const keys = new Set(items.map(itemKey)); // also drops removed items
+    const next = hiddenKeys.filter((k) => keys.has(k) && k !== itemKey(t));
+    save({ extra: { hiddenTiles: hide ? [...next, itemKey(t)] : next } });
+  };
   const setSize = (t: Item, v: TileSize | undefined) => {
     const next: Sizes = {};
     for (const it of items) { const k = itemKey(it); const s = k === itemKey(t) ? v : sizes[k]; if (s) next[k] = s; } // also drops sizes of removed items
@@ -295,7 +301,7 @@ export default function Edit() {
 
       {view === "items" && (
         <ItemsView items={items} tileMode={tileMode} saved={draftItems === null || (items.length >= MIN_ITEMS && tileMode)}
-          sizes={sizes} clockSize={clockSize} onSize={setSize} onChange={setItems} onAdd={go} />
+          sizes={sizes} clockSize={clockSize} hiddenKeys={hiddenKeys} onSize={setSize} onHide={setHide} onChange={setItems} onAdd={go} />
       )}
 
       {view === "clock" && (
@@ -356,10 +362,6 @@ export default function Edit() {
             value={cfg.onboarding?.address ?? ""} onPick={(address, c) => save({ onboarding: { address, lat: c?.lat ?? null, lon: c?.lon ?? null } })} />
           <TextField label="Tablet name" hint="Only used to tell your displays apart." value={cfg.device.name ?? ""} placeholder="Front hallway"
             onCommit={(v) => save({ name: v })} testId="input-edit-name" />
-          {!tileMode && (
-            <Choice label="Rows on the display" value={String(cfg.settings?.transportRows ?? 2)} options={[["2", "2"], ["3", "3"], ["4", "4"]]}
-              onChange={(v) => save({ settings: { transportRows: Number(v) } })} testId="choice-rows" />
-          )}
         </div>
       )}
 
@@ -388,13 +390,14 @@ export default function Edit() {
 }
 
 // ---- What's on the display ----
-function ItemsView({ items, tileMode, saved, sizes, clockSize, onSize, onChange, onAdd }: {
-  items: Item[]; tileMode: boolean; saved: boolean; sizes: Sizes; clockSize: number;
+function ItemsView({ items, tileMode, saved, sizes, clockSize, hiddenKeys, onSize, onHide, onChange, onAdd }: {
+  items: Item[]; tileMode: boolean; saved: boolean; sizes: Sizes; clockSize: number; hiddenKeys: string[];
+  onHide: (t: Item, hide: boolean) => void;
   onSize: (t: Item, v: TileSize | undefined) => void; onChange: (next: Item[]) => boolean; onAdd: (v: View) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const names = useItemNames(items);
-  const sum = useMemo(() => summarize(items, sizes, clockSize), [items, sizes, clockSize]);
+  const sum = useMemo(() => summarize(items, sizes, clockSize, hiddenKeys), [items, sizes, clockSize, hiddenKeys]);
   const move = (i: number, by: -1 | 1) => {
     const j = i + by;
     if (j < 0 || j >= items.length) return;
@@ -403,7 +406,7 @@ function ItemsView({ items, tileMode, saved, sizes, clockSize, onSize, onChange,
     onChange(next);
   };
   const full = items.length >= MAX_ITEMS;
-  const firstHidden = items.findIndex((_, i) => sum.hidden.has(i));
+  const firstHidden = sum.firstHidden;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}>
       <div style={{ borderRadius: "14px", border: "1px solid #3a3a3f", padding: "12px", display: "flex", alignItems: "center", gap: "14px" }} data-testid="tile-counter">
@@ -418,7 +421,6 @@ function ItemsView({ items, tileMode, saved, sizes, clockSize, onSize, onChange,
       {!saved && items.length >= MIN_ITEMS && !tileMode && <Note>Not saved to the tablet yet. Make a change to save.</Note>}
       {items.map((t, i) => {
         const d = describe(t, names);
-        const span = sum.span.get(i);
         const isHidden = sum.hidden.has(i);
         return (
           <div key={itemKey(t)}>
@@ -432,14 +434,15 @@ function ItemsView({ items, tileMode, saved, sizes, clockSize, onSize, onChange,
                 {d.badge}
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ ...font, fontSize: "15px", fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{d.title}</div>
-                  <div style={{ ...font, fontSize: "12px", color: "#999" }} data-testid={`text-item-size-${i}`}>{d.sub}{isHidden ? " · hidden" : span ? ` · ${span} tile${span > 1 ? "s" : ""}` : ""}</div>
+                  <div style={{ ...font, fontSize: "12px", color: "#999" }} data-testid={`text-item-size-${i}`}>{d.sub}{placeText(sum, i)}</div>
                 </div>
                 <button aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)} style={iconButton(i === 0)}><ChevronUp className="w-5 h-5" /></button>
                 <button aria-label="Move down" disabled={i === items.length - 1} onClick={() => move(i, 1)} style={iconButton(i === items.length - 1)}><ChevronDown className="w-5 h-5" /></button>
                 <button aria-label="Remove" disabled={items.length <= MIN_ITEMS} onClick={() => onChange(items.filter((_, k) => k !== i))} style={iconButton(items.length <= MIN_ITEMS)} data-testid={`button-remove-item-${i}`}><X className="w-5 h-5" /></button>
               </div>
-              <div style={{ marginTop: "8px", paddingRight: "8px" }}>
-                <SizeButtons value={sizes[itemKey(t)]} onChange={(v) => onSize(t, v)} testId={`size-${i}`} />
+              <div style={{ marginTop: "8px", paddingRight: "8px", display: "flex", gap: "8px" }}>
+                <div style={{ flex: 1, minWidth: 0 }}><SizeButtons value={sizes[itemKey(t)]} onChange={(v) => onSize(t, v)} testId={`size-${i}`} /></div>
+                <HideButton hidden={sum.byChoice.has(i)} disabled={!tileMode || (!sum.byChoice.has(i) && sum.visibleChoices <= 1)} onChange={(h) => onHide(t, h)} width={64} height={44} testId={`button-hide-${i}`} />
               </div>
             </div>
           </div>

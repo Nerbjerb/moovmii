@@ -1,15 +1,12 @@
 import { useState, useEffect, useCallback } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { ArrowLeft, Wifi, Monitor, Train, Bus, Ship, Car, Bike, Square, Home, LayoutGrid } from "lucide-react";
-import { queryClient } from "@/lib/queryClient";
 import moovmiiLogoV2 from "@assets/moovmii logo v2 (White).png";
 import { getDeviceId } from "@/lib/deviceId";
-import { saveSettings, getTiles } from "@/lib/localStorageDB";
+import { getTiles } from "@/lib/localStorageDB";
 import { getScreenDimSettings, saveScreenDimSettings, currentBrightness, formatTime12, TIME_OPTIONS, type ScreenDimSettings } from "@/lib/screenDim";
 import { hasDeviceControls, setDeviceBrightness, openDeviceWifi, shellInfo, fetchLatestShellRelease, canSelfUpdate, requestShellUpdate, type ShellRelease } from "@/lib/shell";
 import { getGearChoice, setGearChoice, type GearChoice } from "@/components/SettingsLauncher";
-import type { KioskSettings } from "@shared/schema";
 
 const font = { fontFamily: "Helvetica, Arial, sans-serif" };
 
@@ -51,7 +48,8 @@ export default function SettingsMenu() {
   const [kioskScale] = useState(() => scaleMap[localStorage.getItem("kioskResolution") || "800x480"] || 1);
   const deviceId = getDeviceId();
 
-  const [view, setView] = useState<View>("home");
+  // "?view=display" opens straight on Display & Brightness (the way back from Tile Sizes & Order).
+  const [view, setView] = useState<View>(() => (new URLSearchParams(window.location.search).get("view") === "display" ? "display" : "home"));
   const [gearChoice, setGearChoiceState] = useState<GearChoice>(getGearChoice);
   const [syncState, setSyncState] = useState<"idle" | "checking" | "current" | "updating">("idle");
 
@@ -79,7 +77,6 @@ export default function SettingsMenu() {
     syncState === "current" ? "You're up to date" :
     syncState === "updating" ? "Updating..." :
     "Sync For Latest Updates";
-  const [transportRows, setTransportRows] = useState<2 | 3 | 4>(2);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [selectedResolution, setSelectedResolution] = useState(() => localStorage.getItem("kioskResolution") || "800x480");
   const [dimSettings, setDimSettings] = useState<ScreenDimSettings>(getScreenDimSettings);
@@ -109,17 +106,6 @@ export default function SettingsMenu() {
     setDeviceBrightness(v);
   };
   const restoreBrightness = () => setDeviceBrightness(currentBrightness(getScreenDimSettings()));
-
-  const { data: settings } = useQuery<KioskSettings>({
-    queryKey: ["/api/settings", deviceId],
-  });
-
-  useEffect(() => {
-    if (settings) {
-      const rows = settings.transportRows as 2 | 3 | 4;
-      setTransportRows(rows === 3 || rows === 4 ? rows : 2);
-    }
-  }, [settings]);
 
   useEffect(() => {
     const handleFullscreenChange = () => setIsFullscreen(!!document.fullscreenElement);
@@ -160,12 +146,6 @@ export default function SettingsMenu() {
   const handleResolutionSelect = (res: string) => {
     localStorage.setItem("kioskResolution", res);
     setSelectedResolution(res);
-  };
-
-  const handleRowsChange = (n: 2 | 3 | 4) => {
-    setTransportRows(n);
-    const updated = saveSettings({ transportRows: n }, deviceId);
-    queryClient.setQueryData(["/api/settings", deviceId], updated);
   };
 
   const boxStyle = {
@@ -383,25 +363,6 @@ export default function SettingsMenu() {
                 </div>
               </div>
 
-              {/* Transport rows */}
-              <div className="flex flex-col gap-2">
-                <span style={{ ...font, fontSize: "15px", fontWeight: 600, color: "#ffffff" }}># of Transportation Rows</span>
-                <div className="flex gap-[8px]">
-                  {([2, 3, 4] as const).map((n) => (
-                    <button
-                      key={n}
-                      onClick={() => handleRowsChange(n)}
-                      className="flex-1 rounded-[6px] flex items-center justify-center hover:opacity-80 transition-opacity"
-                      style={{ height: "44px", backgroundColor: transportRows === n ? "#ffffff" : "#2D2C31", border: "none", cursor: "pointer" }}
-                    >
-                      <span style={{ ...font, fontSize: "16px", fontWeight: 700, color: transportRows === n ? "#000000" : "#ffffff" }}>
-                        {n}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               {/* Screen dim schedule */}
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between" style={{ padding: "0 4px" }}>
@@ -503,6 +464,22 @@ export default function SettingsMenu() {
                   </div>
                 )}
               </div>
+
+              {/* Tile display: sizes, order, hidden items, clock size */}
+              {getTiles(deviceId).length > 0 && (
+                <button
+                  onClick={() => setLocation("/display-items")}
+                  className="flex items-center justify-between rounded-[10px] hover:opacity-80 transition-opacity"
+                  style={{ height: "56px", flexShrink: 0, padding: "0 16px", backgroundColor: "#2D2C31", border: "none", cursor: "pointer" }}
+                  data-testid="button-display-items"
+                >
+                  <span className="flex items-center gap-3">
+                    <LayoutGrid className="w-6 h-6 text-white" />
+                    <span style={{ ...font, fontSize: "16px", fontWeight: 600, color: "#ffffff" }}>Tile Sizes & Order</span>
+                  </span>
+                  <span style={{ ...font, fontSize: "15px", fontWeight: 600, color: "#bbb" }}>›</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -520,17 +497,6 @@ export default function SettingsMenu() {
                   <span style={{ ...font, fontSize: "14px", fontWeight: 600, color: "#ffffff" }}>{label}</span>
                 </button>
               ))}
-              {getTiles(deviceId).length > 0 && (
-                <button
-                  onClick={() => setLocation("/display-items")}
-                  className="flex flex-col items-center justify-center gap-2 rounded-[10px] hover:opacity-80 transition-opacity"
-                  style={{ backgroundColor: "#2D2C31", border: "none", cursor: "pointer" }}
-                  data-testid="button-display-items"
-                >
-                  <LayoutGrid className="w-7 h-7 text-white" />
-                  <span style={{ ...font, fontSize: "14px", fontWeight: 600, color: "#ffffff" }}>Tile Sizes & Order</span>
-                </button>
-              )}
             </div>
           )}
           <div className="absolute bottom-[5px] right-[5px]">

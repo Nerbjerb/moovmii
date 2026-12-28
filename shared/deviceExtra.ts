@@ -14,6 +14,8 @@ export type DeviceExtra = {
   // not listed are Auto Size), and the clock's minimum size (0 = automatic).
   tileSizes?: Record<string, 1 | 2 | 3>;
   clockSize?: 0 | 1 | 2 | 3 | 6;
+  // Items the user chose to hide (same keys): off the screen, reached by swiping.
+  hiddenTiles?: string[];
   // Reported by the tablet, read-only for phones: what this tablet can do.
   device?: { controls: boolean; app: string };
 };
@@ -56,6 +58,9 @@ export function sanitizeExtra(input: unknown, fromTablet = false): DeviceExtra {
     }
   }
   if (x.clockSize !== undefined) out.clockSize = [1, 2, 3, 6].includes(Number(x.clockSize)) ? (Number(x.clockSize) as 1 | 2 | 3 | 6) : 0;
+  if (Array.isArray(x.hiddenTiles)) {
+    out.hiddenTiles = Array.from(new Set(x.hiddenTiles.filter((k: unknown) => typeof k === "string" && k.length > 0 && k.length <= 1100) as string[])).slice(0, 40);
+  }
   if (fromTablet && x.device && typeof x.device === "object") {
     out.device = { controls: !!x.device.controls, app: text(x.device.app, 20) };
   }

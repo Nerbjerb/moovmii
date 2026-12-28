@@ -91,11 +91,16 @@ function applyExtra(extra: DeviceExtra | null | undefined) {
   if (extra.drivingLocations) saveDrivingLocations(extra.drivingLocations);
   if (extra.tileSizes) localStorage.setItem(TILE_SIZES_KEY, JSON.stringify(extra.tileSizes));
   if (extra.clockSize !== undefined) localStorage.setItem(CLOCK_SIZE_KEY, String(extra.clockSize));
+  if (extra.hiddenTiles) localStorage.setItem(HIDDEN_TILES_KEY, JSON.stringify(extra.hiddenTiles));
 }
 
 // Tile display sizes (see DeviceExtra): pinned item sizes and the clock size.
 export const TILE_SIZES_KEY = "kiosk_tile_sizes";
 export const CLOCK_SIZE_KEY = "kiosk_clock_size";
+export const HIDDEN_TILES_KEY = "kiosk_hidden_tiles";
+export function getHiddenTiles(): string[] {
+  try { const v = JSON.parse(localStorage.getItem(HIDDEN_TILES_KEY) || "[]"); return Array.isArray(v) ? v.filter((k) => typeof k === "string") : []; } catch { return []; }
+}
 export function getTileSizes(): Record<string, 1 | 2 | 3> {
   try { return JSON.parse(localStorage.getItem(TILE_SIZES_KEY) || "{}") || {}; } catch { return {}; }
 }
@@ -135,6 +140,7 @@ async function uploadLocalConfig(token: string): Promise<Response> {
       drivingLocations: getDrivingLocations(id),
       tileSizes: getTileSizes(),
       clockSize: getClockSize(),
+      hiddenTiles: getHiddenTiles(),
       device: { controls: hasDeviceControls(), app: shellInfo().versionName || "" },
     };
   const item = (x: { line: string; stop: string; direction: string }) => ({ line: x.line, stop: x.stop, direction: x.direction });

@@ -5,8 +5,8 @@ import { useLocation } from "wouter";
 import { ArrowLeft, ArrowUp, ArrowDown, X, Home } from "lucide-react";
 import { getDeviceId } from "@/lib/deviceId";
 import { getTiles } from "@/lib/localStorageDB";
-import { TILE_SIZES_KEY, CLOCK_SIZE_KEY, getTileSizes, getClockSize, pushLocalConfig } from "@/lib/deviceConfigSync";
-import { describe, useItemNames, summarize, counterLine, MiniGrid, SizeButtons, CLOCK_OPTIONS, clockName, clockOnlyLayout, itemKey, type Item, type Sizes } from "@/lib/displayItems";
+import { TILE_SIZES_KEY, CLOCK_SIZE_KEY, HIDDEN_TILES_KEY, getTileSizes, getClockSize, getHiddenTiles, pushLocalConfig } from "@/lib/deviceConfigSync";
+import { describe, useItemNames, summarize, counterLine, MiniGrid, SizeButtons, HideButton, placeText, CLOCK_OPTIONS, clockName, clockOnlyLayout, itemKey, type Item, type Sizes } from "@/lib/displayItems";
 import type { TileSize } from "@shared/tileLayout";
 
 const font = { fontFamily: "Helvetica, Arial, sans-serif" };
@@ -22,8 +22,9 @@ export default function DisplayItems() {
   const [items, setItemsState] = useState<Item[]>(() => getTiles(deviceId).map((t) => ({ line: t.line, stop: t.stop, direction: t.direction })));
   const [sizes, setSizesState] = useState<Sizes>(getTileSizes);
   const [clockSize, setClockState] = useState<number>(getClockSize);
+  const [hiddenKeys, setHiddenState] = useState<string[]>(getHiddenTiles);
   const names = useItemNames(items);
-  const sum = useMemo(() => summarize(items, sizes, clockSize), [items, sizes, clockSize]);
+  const sum = useMemo(() => summarize(items, sizes, clockSize, hiddenKeys), [items, sizes, clockSize, hiddenKeys]);
 
   // Changes are written to the tablet at once; the server copy follows on leaving.
   useEffect(() => () => { pushLocalConfig(); }, []);
@@ -33,7 +34,11 @@ export default function DisplayItems() {
     const kept: Sizes = {};
     for (const t of next) { const k = itemKey(t); if (sizes[k]) kept[k] = sizes[k]; }
     setSizes(kept);
+    const keys = new Set(next.map(itemKey));
+    setHidden(hiddenKeys.filter((k) => keys.has(k)));
   };
+  const setHidden = (next: string[]) => { setHiddenState(next); localStorage.setItem(HIDDEN_TILES_KEY, JSON.stringify(next)); };
+  const setHide = (t: Item, hide: boolean) => setHidden(hide ? [...hiddenKeys.filter((k) => k !== itemKey(t)), itemKey(t)] : hiddenKeys.filter((k) => k !== itemKey(t)));
   const setSizes = (next: Sizes) => { setSizesState(next); localStorage.setItem(TILE_SIZES_KEY, JSON.stringify(next)); };
   const setSize = (t: Item, v: TileSize | undefined) => {
     const next = { ...sizes };
@@ -48,14 +53,14 @@ export default function DisplayItems() {
     [next[i], next[j]] = [next[j], next[i]];
     setItems(next);
   };
-  const firstHidden = items.findIndex((_, i) => sum.hidden.has(i));
+  const firstHidden = sum.firstHidden;
 
   return (
     <div className="min-h-screen bg-[#0b0b0b] flex flex-col items-center justify-center p-8 fullscreen-wrapper">
       <div className="relative fullscreen-container" style={{ transform: `scale(${kioskScale})`, transformOrigin: "center center" }}>
         <main className="bg-[#0b0b0b] flex flex-col relative" style={{ ...font, width: 800, height: 480, padding: "10px 18px 0", boxSizing: "border-box", color: "#fff", overflow: "hidden" }} data-testid="display-items">
           <div style={{ height: 50, display: "flex", alignItems: "center", gap: 12, flexShrink: 0 }}>
-            <button style={square} aria-label="Back" onClick={() => (view === "clock" ? setView("items") : setLocation("/settings-menu"))} data-testid="button-items-back"><ArrowLeft className="w-6 h-6" /></button>
+            <button style={square} aria-label="Back" onClick={() => (view === "clock" ? setView("items") : setLocation("/settings-menu?view=display"))} data-testid="button-items-back"><ArrowLeft className="w-6 h-6" /></button>
             <div style={{ fontSize: 22, fontWeight: 700, flex: 1 }}>{view === "items" ? "What's on the Display" : "Clock & Weather Size"}</div>
             {view === "items" && (
               <>
@@ -78,7 +83,6 @@ export default function DisplayItems() {
               {items.length === 0 && <div style={{ fontSize: 15, color: "#9a9a9a", padding: "20px 4px", lineHeight: 1.5 }}>This tablet has no tile items yet. Tap the gear on the main screen and choose On Your Phone to add some.</div>}
               {items.map((t, i) => {
                 const d = describe(t, names, 32);
-                const span = sum.span.get(i);
                 const isHidden = sum.hidden.has(i);
                 return (
                   <div key={itemKey(t)} style={{ flexShrink: 0 }}>
@@ -88,10 +92,11 @@ export default function DisplayItems() {
                         {d.badge}
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontSize: 17, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{d.title}</div>
-                          <div style={{ fontSize: 12, color: "#999", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} data-testid={`text-item-size-${i}`}>{d.sub}{isHidden ? " · hidden" : span ? ` · ${span} tile${span > 1 ? "s" : ""}` : ""}</div>
+                          <div style={{ fontSize: 12, color: "#999", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} data-testid={`text-item-size-${i}`}>{d.sub}{placeText(sum, i)}</div>
                         </div>
                       </div>
-                      <SizeButtons value={sizes[itemKey(t)]} onChange={(v) => setSize(t, v)} width={60} height={46} testId={`size-${i}`} />
+                      <SizeButtons value={sizes[itemKey(t)]} onChange={(v) => setSize(t, v)} width={54} height={46} testId={`size-${i}`} />
+                      <HideButton hidden={sum.byChoice.has(i)} disabled={!sum.byChoice.has(i) && sum.visibleChoices <= 1} onChange={(h) => setHide(t, h)} testId={`button-hide-${i}`} />
                       <div style={{ width: 4 }} />
                       <button style={{ ...square, opacity: i === 0 ? 0.3 : 1 }} disabled={i === 0} aria-label="Move up" onClick={() => move(i, -1)} data-testid={`button-up-${i}`}><ArrowUp className="w-5 h-5" /></button>
                       <button style={{ ...square, opacity: i === items.length - 1 ? 0.3 : 1 }} disabled={i === items.length - 1} aria-label="Move down" onClick={() => move(i, 1)} data-testid={`button-down-${i}`}><ArrowDown className="w-5 h-5" /></button>

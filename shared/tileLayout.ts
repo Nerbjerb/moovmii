@@ -19,7 +19,9 @@ export type TileSize = 1 | 2 | 3;
 export type ClockSize = 1 | 2 | 3 | 6;
 
 // `size` is a size the user pinned; without it the item is "Auto Size".
-export type TileItem = { id: string; growable: boolean; size?: TileSize };
+// `hidden` is an item the user chose to keep off the screen: it takes no tiles
+// and is reached by swiping, like the items that do not fit.
+export type TileItem = { id: string; growable: boolean; size?: TileSize; hidden?: boolean };
 export type PlacedTile = { id: string; row: number; col: number; span: 1 | 2 | 3 };
 export type ClockBlock = { row: number; col: number; colSpan: number; rowSpan: number; size: 1 | 2 | 3 | 6 };
 export type TileLayout = {
@@ -46,7 +48,15 @@ const BIG_SLOTS: Record<number, (2 | 3)[]> = {
   11: [],
 };
 
-export function layoutTiles(items: TileItem[], opts: LayoutOptions = {}): TileLayout {
+export function layoutTiles(all: TileItem[], opts: LayoutOptions = {}): TileLayout {
+  const items = all.filter((i) => !i.hidden);
+  if (items.length < all.length) {
+    // Lay out the rest as if the hidden items were not there, then list every
+    // hidden item (chosen or not fitting) in the user's order.
+    const layout = layoutTiles(items, opts);
+    const off = new Set(layout.overflow);
+    return { ...layout, overflow: all.filter((i) => i.hidden || off.has(i.id)).map((i) => i.id) };
+  }
   if (opts.clockSize || items.some((i) => i.size)) return layoutSized(items, opts.clockSize ?? 1);
   return layoutAuto(items);
 }

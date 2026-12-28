@@ -9,7 +9,7 @@ import { TrainTile, CitibikeTile, DrivingTile, type TrainData, type CitibikeData
 import ClockWeatherBlock, { type TileWeather } from "./ClockWeatherBlock";
 import AlertPanel from "./AlertPanel";
 
-export type TileScreenItem = { id: string; label: string; size?: TileSize } & (
+export type TileScreenItem = { id: string; label: string; size?: TileSize; hidden?: boolean } & (
   | { kind: "train"; data: TrainData }
   | { kind: "citibike"; data: CitibikeData }
   | { kind: "driving"; data: DrivingData }
@@ -24,9 +24,9 @@ export default function TileScreen({ items, weather, clock24 = false, clockSize,
   // Alert text for a line; a badge with the alert mark opens it when tapped.
   alertsFor?: (line: string) => string[];
 }) {
-  const layoutKey = items.map((i) => `${i.id}:${i.kind}:${i.size ?? 0}`).join(",") + `|${clockSize ?? 0}`;
+  const layoutKey = items.map((i) => `${i.id}:${i.kind}:${i.size ?? 0}:${i.hidden ? 1 : 0}`).join(",") + `|${clockSize ?? 0}`;
   const layout = useMemo(
-    () => layoutTiles(items.map((i) => ({ id: i.id, growable: i.kind === "train", size: i.size })), clockSize ? { clockSize } : {}),
+    () => layoutTiles(items.map((i) => ({ id: i.id, growable: i.kind === "train", size: i.size, hidden: i.hidden })), clockSize ? { clockSize } : {}),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [layoutKey],
   );

@@ -96,16 +96,23 @@ export function describe(t: Item, names: ItemNames, badgeSize = 28): { badge: Re
 
 // Where everything lands for a list of items, their pinned sizes and the clock choice.
 export type Sizes = Record<string, TileSize>;
-export function summarize(items: Item[], sizes: Sizes, clockSize: number) {
+// `chosen` lists the keys of items the user hid on purpose.
+export function summarize(items: Item[], sizes: Sizes, clockSize: number, chosen: string[] = []) {
+  const off = new Set(chosen);
   const layout: TileLayout = layoutTiles(
-    items.map((t, i) => ({ id: String(i), growable: describeGrowable(t), size: sizes[itemKey(t)] })),
+    items.map((t, i) => ({ id: String(i), growable: describeGrowable(t), size: sizes[itemKey(t)], hidden: off.has(itemKey(t)) })),
     clockSize ? { clockSize: clockSize as ClockSize } : {},
   );
   const span = new Map(layout.tiles.map((x) => [Number(x.id), x.span]));
   const hidden = new Set(layout.overflow.map(Number));
   const itemTiles = layout.tiles.reduce((n, t) => n + t.span, 0);
   const clockMin = clockSize || 1;
-  return { layout, span, hidden, itemTiles, clockMin, used: Math.min(GRID_ROWS * GRID_COLS, itemTiles + clockMin), total: GRID_ROWS * GRID_COLS };
+  // byChoice: hidden with the Hide button (the others in `hidden` did not fit).
+  const byChoice = new Set(items.map((t, i) => (off.has(itemKey(t)) ? i : -1)).filter((i) => i >= 0));
+  // Hidden items are listed under one heading only when they are the end of the list.
+  const firstHidden = items.findIndex((_, i) => hidden.has(i));
+  const hiddenAtEnd = firstHidden >= 0 && items.every((_, i) => i < firstHidden || hidden.has(i));
+  return { layout, span, hidden, byChoice, firstHidden: hiddenAtEnd ? firstHidden : -1, shown: items.length - hidden.size, visibleChoices: items.length - byChoice.size, itemTiles, clockMin, used: Math.min(GRID_ROWS * GRID_COLS, itemTiles + clockMin), total: GRID_ROWS * GRID_COLS };
 }
 const describeGrowable = (t: Item) => t.line !== "CITIBIKE" && t.line !== "DRIVING";
 export const counterLine = (s: ReturnType<typeof summarize>) =>
@@ -123,6 +130,24 @@ export function MiniGrid({ layout, scale = 1, clockOnly }: { layout: TileLayout;
         <div key={i} style={{ height: 11 * scale, borderRadius: 3 * scale, boxSizing: "border-box", backgroundColor: c === "c" ? "#5b8def" : c === "x" ? "#fff" : "transparent", border: `1px solid ${c === "-" ? "#555" : "transparent"}` }} />
       ))}
     </div>
+  );
+}
+
+// What a row says about its place on the screen.
+export const placeText = (s: ReturnType<typeof summarize>, i: number) => {
+  if (s.byChoice.has(i)) return " · hidden";
+  if (s.hidden.has(i)) return " · hidden, no room";
+  const span = s.span.get(i);
+  return span ? ` · ${span} tile${span > 1 ? "s" : ""}` : "";
+};
+
+// Hide / Show for one item. The last item left on screen cannot be hidden.
+export function HideButton({ hidden, disabled, onChange, width = 56, height = 46, testId }: { hidden: boolean; disabled?: boolean; onChange: (hide: boolean) => void; width?: number; height?: number; testId: string }) {
+  return (
+    <button onClick={() => onChange(!hidden)} disabled={disabled} aria-pressed={hidden} data-testid={testId}
+      style={{ ...font, width, height, borderRadius: 8, flexShrink: 0, cursor: disabled ? "default" : "pointer", padding: 0, fontSize: 15, fontWeight: 700, opacity: disabled ? 0.3 : 1, backgroundColor: hidden ? "#fff" : "#111", color: hidden ? "#000" : "#bbb", border: `1px solid ${hidden ? "#fff" : "#3a3a3f"}` }}>
+      {hidden ? "Show" : "Hide"}
+    </button>
   );
 }
 

@@ -16,7 +16,7 @@ import type { WeatherIconName } from "@shared/weatherIconMapper";
 import { getStopId, getSameColorLines, lineServesStop } from "@shared/stopMetadata";
 import moovmiiLogoV2 from "@assets/moovmii logo v2 (White).png";
 import { getDeviceId } from "@/lib/deviceId";
-import { syncDeviceConfig, getDeviceToken, isEditActive, endPhoneEdit, getTileSizes, getClockSize } from "@/lib/deviceConfigSync";
+import { syncDeviceConfig, getDeviceToken, isEditActive, endPhoneEdit, getTileSizes, getClockSize, getHiddenTiles } from "@/lib/deviceConfigSync";
 import SettingsLauncher, { getGearChoice } from "@/components/SettingsLauncher";
 import { savePreference, toggleFavorite as toggleStoredFavorite } from "@/lib/localStorageDB";
 import { getCitibikeShowParking } from "@/pages/CitibikePreferences";
@@ -830,16 +830,18 @@ export default function Kiosk() {
   };
   const tileSizes = useMemo(() => getTileSizes(), [configEpoch, tilesData]);
   const clockSizeChoice = useMemo(() => getClockSize(), [configEpoch, tilesData]);
+  const hiddenTileKeys = useMemo(() => new Set(getHiddenTiles()), [configEpoch, tilesData]);
   const tileItems: TileScreenItem[] = tileList.map((t) => {
     const id = `${t.position}`;
     const size = tileSizes[`${t.line}|${t.stop}|${t.direction}`];
+    const hidden = hiddenTileKeys.has(`${t.line}|${t.stop}|${t.direction}`);
     if (t.line === 'CITIBIKE') {
       const v = parseJson(t.stop) ?? {};
       const dockId = v.id ?? v.slots?.find((x: any) => x?.id)?.id;
       const st = citibikeStations.find((s) => s.station_id === dockId);
       const ebikes = st?.ebikes_available ?? 0;
       return {
-        id, size, kind: 'citibike', label: v.name ?? v.slots?.find((x: any) => x?.id)?.name ?? 'Citi Bike',
+        id, size, hidden, kind: 'citibike', label: v.name ?? v.slots?.find((x: any) => x?.id)?.name ?? 'Citi Bike',
         // Open docks (the P) follow the tablet's Citi Bike "Show parking" switch
         data: { ebikes, bikes: Math.max(0, (st?.bikes_available ?? 0) - ebikes), docks: showParking ? (st?.docks_available ?? 0) : null },
       };
@@ -849,7 +851,7 @@ export default function Kiosk() {
       const route: any = tileRoutes[drivingSlots.findIndex(([stop]) => stop === t.stop)]?.data;
       const label = slot.originName && slot.destName ? `${slot.originName} to ${slot.destName}` : route ? `${route.originCity} to ${route.destCity}` : 'Driving';
       return {
-        id, size, kind: 'driving', label,
+        id, size, hidden, kind: 'driving', label,
         data: {
           via: route?.mainRoute ?? '…',
           minutes: route ? Math.round(route.durationTrafficSeconds / 60) : 0,
@@ -864,7 +866,7 @@ export default function Kiosk() {
     const lines = track.arrivalLines.length ? track.arrivalLines : [t.line];
     const fix = (text: string) => (track.isBus ? busCase(text) : text);
     return {
-      id, size, kind: 'train', label: fix(getStationLabel(pref, track) ?? t.stop),
+      id, size, hidden, kind: 'train', label: fix(getStationLabel(pref, track) ?? t.stop),
       data: {
         direction: track.isBus ? 'Bus' : tileDirection(t.line, track.direction === 'Loading' ? t.direction : track.direction),
         destination: fix(track.destination.split('-')[0].trim()),
