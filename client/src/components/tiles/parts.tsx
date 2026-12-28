@@ -51,12 +51,19 @@ export function AlertMark({ size, x, y }: { size: number; x?: number; y?: number
 
 // Line bullet with the service-alert marker. Lines without an icon (bus, PATH
 // routes, ferry) get a colored circle with a short code.
-export function Bullet({ line, x, y, size, alert, bus }: { line: string; x: number; y: number; size: number; alert?: boolean; bus?: boolean }) {
+// With `onAlert`, a badge that carries the alert mark is tappable; small badges
+// get a larger invisible touch area.
+export function Bullet({ line, x, y, size, alert, bus, onAlert }: { line: string; x: number; y: number; size: number; alert?: boolean; bus?: boolean; onAlert?: (line: string) => void }) {
   const icon = lineIcons[line];
   const box: CSSProperties = { position: "absolute", left: x, top: y, width: size, height: size };
   const code = (line.split("_").pop() ?? line).replace(/^(PATH|FERRY|NJT|NJB|LIRR|MNR)-/, "").replace(/-?SBS|\+/g, "").slice(0, 4);
+  const tap = alert && onAlert ? Math.max(0, (44 - size) / 2) : 0;
   return (
     <div style={box}>
+      {alert && onAlert && (
+        <button type="button" aria-label="Show service alerts" data-testid={`alert-badge-${line}`} onClick={() => onAlert(line)}
+          style={{ position: "absolute", left: -tap, top: -tap, width: size + tap * 2, height: size + tap * 2, padding: 0, border: 0, background: "transparent", cursor: "pointer", zIndex: 1 }} />
+      )}
       {bus ? (
         <div style={{ width: "100%", height: "78%", marginTop: "11%", borderRadius: Math.max(3, size * 0.12), backgroundColor: /SBS|\+/.test(line) ? "#00ADEF" : "#0039A6", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: font, fontWeight: 700, color: "#fff", fontSize: Math.min(size * 0.42, (size * (code.length >= 4 ? 0.76 : 0.9)) / (code.length * 0.7)), overflow: "hidden", whiteSpace: "nowrap" }}>
           {code}

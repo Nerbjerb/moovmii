@@ -7,6 +7,7 @@ import { layoutTiles, type ClockSize, type TileSize } from "@shared/tileLayout";
 import { COL_X, ROW_Y, LABEL_Y, font, spanWidth } from "./parts";
 import { TrainTile, CitibikeTile, DrivingTile, type TrainData, type CitibikeData, type DrivingData } from "./TransitTiles";
 import ClockWeatherBlock, { type TileWeather } from "./ClockWeatherBlock";
+import AlertPanel from "./AlertPanel";
 
 export type TileScreenItem = { id: string; label: string; size?: TileSize } & (
   | { kind: "train"; data: TrainData }
@@ -18,8 +19,10 @@ const SNAP_BACK_MS = 60 * 1000;
 const SWIPE_PX = 28;
 const HINT_KEY = "moovmii_swipe_hint_shown";
 
-export default function TileScreen({ items, weather, clock24 = false, clockSize }: {
+export default function TileScreen({ items, weather, clock24 = false, clockSize, alertsFor }: {
   items: TileScreenItem[]; weather: TileWeather; clock24?: boolean; clockSize?: ClockSize;
+  // Alert text for a line; a badge with the alert mark opens it when tapped.
+  alertsFor?: (line: string) => string[];
 }) {
   const layoutKey = items.map((i) => `${i.id}:${i.kind}:${i.size ?? 0}`).join(",") + `|${clockSize ?? 0}`;
   const layout = useMemo(
@@ -50,7 +53,16 @@ export default function TileScreen({ items, weather, clock24 = false, clockSize 
     start.current = null;
     if (!s) return;
     const dx = x - s.x;
-    if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(y - s.y)) swipe(s.slot, dx < 0 ? 1 : -1);
+    if (Math.abs(dx) >= SWIPE_PX && Math.abs(dx) > Math.abs(y - s.y)) { swiped.current = Date.now(); swipe(s.slot, dx < 0 ? 1 : -1); }
+  };
+
+  // Service alerts panel. A swipe that ends on a badge is not a tap.
+  const swiped = useRef(0);
+  const [alertFor, setAlertFor] = useState<{ line: string; bus: boolean } | null>(null);
+  const alertLines = alertFor && alertsFor ? alertsFor(alertFor.line) : [];
+  const openAlert = (line: string, bus: boolean) => {
+    if (Date.now() - swiped.current < 400 || !alertsFor?.(line).length) return;
+    setAlertFor({ line, bus });
   };
 
   // One-time note that hidden items exist.
@@ -84,7 +96,7 @@ export default function TileScreen({ items, weather, clock24 = false, clockSize 
                 {item.label}
               </div>
               <div style={{ position: "absolute", left: 0, top: ROW_Y[t.row] - LABEL_Y[t.row] }}>
-                {item.kind === "train" ? <TrainTile data={item.data} span={t.span} />
+                {item.kind === "train" ? <TrainTile data={item.data} span={t.span} onAlert={alertsFor ? (line) => openAlert(line, !!item.data.isBus) : undefined} />
                   : item.kind === "citibike" ? <CitibikeTile data={item.data} span={t.span} />
                   : <DrivingTile data={item.data} span={t.span} clock24={clock24} />}
               </div>
@@ -95,6 +107,7 @@ export default function TileScreen({ items, weather, clock24 = false, clockSize 
       <div style={{ position: "absolute", left: COL_X[clock.col], top: ROW_Y[clock.row] }}>
         <ClockWeatherBlock size={clock.size} rows={clock.rowSpan} clock24={clock24} weather={weather} />
       </div>
+      {alertFor && alertLines.length > 0 && <AlertPanel line={alertFor.line} bus={alertFor.bus} descriptions={alertLines} onClose={() => setAlertFor(null)} />}
       {hint && (
         <div data-testid="swipe-hint" style={{ position: "absolute", left: "50%", bottom: 26, transform: "translateX(-50%)", padding: "8px 18px", borderRadius: 18, backgroundColor: "rgba(255,255,255,0.94)", color: "#000", fontFamily: font, fontSize: 15, fontWeight: 700, whiteSpace: "nowrap", boxShadow: "0 4px 10px rgba(0,0,0,0.5)", pointerEvents: "none", zIndex: 5 }}>
           Swipe any tile sideways to see your other items

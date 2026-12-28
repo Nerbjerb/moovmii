@@ -900,6 +900,7 @@ export default function Kiosk() {
               items={tileItems}
               clock24={settings?.clockFormat === '24hr'}
               clockSize={clockSizeChoice || undefined}
+              alertsFor={getAlertDescriptions}
               weather={{ icon: displayWeather.icon, temperature: displayWeather.temperature, description: displayWeather.description, badge: weatherData?.precipBadge?.text ?? null }}
             />
             {/* moovmii logo, bottom center in the strip below the last tile row */}

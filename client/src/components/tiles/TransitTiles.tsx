@@ -44,7 +44,7 @@ const inlineTime = (right: number, value: string | number, size: number, top: nu
   </div>
 );
 
-export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) {
+export function TrainTile({ data, span, onAlert }: { data: TrainData; span: 1 | 2 | 3; onAlert?: (line: string) => void }) {
   const { direction, destination, subtitle, arrivalMinutes, arrivalLines, alertLines = [], isBus } = data;
   const lineAt = (i: number) => arrivalLines[i] ?? arrivalLines[0] ?? "";
   const alert = (i: number) => alertLines.includes(lineAt(i));
@@ -59,14 +59,14 @@ export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) 
       <div style={box}>
         <div style={card(0, 246)} />
         {vertical(direction)}
-        <Bullet line={lineAt(0)} x={28} y={17} size={44} alert={alert(0)} />
+        <Bullet line={lineAt(0)} x={28} y={17} size={44} alert={alert(0)} onAlert={onAlert} />
         <div style={{ position: "absolute", left: 82, top: 11, display: "flex", alignItems: "baseline", gap: 4, fontFamily: font, color: "#fff", lineHeight: 1.15, whiteSpace: "nowrap" }}>
           <span style={{ fontSize: 46, fontWeight: 700 }}>{mins(arrivalMinutes[0])}</span>
           <span style={{ fontSize: 13, color: "#cfcfcf" }}>min</span>
         </div>
         {[1, 2].map((i) => arrivalMinutes[i] !== undefined && (
           <div key={i}>
-            <Bullet line={lineAt(i)} x={172} y={15 + (i - 1) * 28} size={18} alert={alert(i)} />
+            <Bullet line={lineAt(i)} x={172} y={15 + (i - 1) * 28} size={18} alert={alert(i)} onAlert={onAlert} />
             <Text x={196} y={12 + (i - 1) * 28} size={20} bold maxWidth={26}>{mins(arrivalMinutes[i])}</Text>
             <span style={{ position: "absolute", left: 223, top: 21 + (i - 1) * 28, fontFamily: font, fontSize: 10, color: "#cfcfcf", lineHeight: 1.15 }}>min</span>
           </div>
@@ -80,12 +80,12 @@ export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) 
       <div style={box}>
         <div style={card(0, 246)} />
         {vertical(direction)}
-        <Bullet line={lineAt(0)} x={29} y={23} size={32} alert={alert(0)} bus={isBus} />
+        <Bullet line={lineAt(0)} x={29} y={23} size={32} alert={alert(0)} bus={isBus} onAlert={onAlert} />
         <Text x={66} y={16} size={20} bold maxWidth={98}>{destination}</Text>
         <Text x={66} y={45} size={15} maxWidth={98}>{subtitle}</Text>
         {[0, 1, 2].map((i) => arrivalMinutes[i] !== undefined && (
           <div key={i}>
-            <Bullet line={lineAt(i)} x={169} y={5 + i * 24} size={18} alert={alert(i)} bus={isBus} />
+            <Bullet line={lineAt(i)} x={169} y={5 + i * 24} size={18} alert={alert(i)} bus={isBus} onAlert={onAlert} />
             <Text x={192} y={3 + i * 24} size={20} bold maxWidth={26}>{mins(arrivalMinutes[i])}</Text>
             <Text x={220} y={12 + i * 24} size={10}>Min</Text>
           </div>
@@ -102,7 +102,7 @@ export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) 
     <div style={box}>
       <div style={card(0, mainW)} />
       {vertical(direction)}
-      <Bullet line={lineAt(0)} x={wide ? 31 : 30} y={12} size={wide ? 53 : 54} alert={alert(0)} bus={isBus} />
+      <Bullet line={lineAt(0)} x={wide ? 31 : 30} y={12} size={wide ? 53 : 54} alert={alert(0)} bus={isBus} onAlert={onAlert} />
       <Text x={textX} y={15} size={20} bold maxWidth={textMax}>{destination}</Text>
       <Text x={textX} y={44} size={15} maxWidth={textMax}>{subtitle}</Text>
       {/* 3 tiles: the next arrival is the largest thing on the card. */}
@@ -112,7 +112,7 @@ export function TrainTile({ data, span }: { data: TrainData; span: 1 | 2 | 3 }) 
         return (
           <div key={i}>
             <div style={card(x, 118)} />
-            <Bullet line={lineAt(i)} x={x + 10} y={20} size={39} alert={alert(i)} bus={isBus} />
+            <Bullet line={lineAt(i)} x={x + 10} y={20} size={39} alert={alert(i)} bus={isBus} onAlert={onAlert} />
             {stackedTime(x + 84, mins(arrivalMinutes[i]))}
           </div>
         );
