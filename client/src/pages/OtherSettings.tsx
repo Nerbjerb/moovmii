@@ -1,36 +1,10 @@
-import { useState, useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useKioskScale } from "@/lib/kioskScale";
 import { Link, useLocation } from "wouter";
 import { ArrowLeft, Home } from "lucide-react";
-import { queryClient } from "@/lib/queryClient";
-import { getDeviceId } from "@/lib/deviceId";
-import { saveSettings } from "@/lib/localStorageDB";
-import type { KioskSettings } from "@shared/schema";
 
 export default function OtherSettings() {
   const [, setLocation] = useLocation();
-  const scaleMap: Record<string, number> = { '800x480': 1, '1024x600': 1.25, '1280x800': 1.6, '1920x1080': 2.25 };
-  const [kioskScale] = useState(() => scaleMap[localStorage.getItem('kioskResolution') || '800x480'] || 1);
-  const deviceId = getDeviceId();
-  const [transportRows, setTransportRows] = useState<2 | 3 | 4>(2);
-
-  const { data: settings } = useQuery<KioskSettings>({
-    queryKey: ['/api/settings', deviceId],
-  });
-
-  useEffect(() => {
-    if (settings) {
-      const rows = settings.transportRows as 2 | 3 | 4;
-      setTransportRows(rows === 3 || rows === 4 ? rows : 2);
-    }
-  }, [settings]);
-
-  const handleRowsChange = (n: 2 | 3 | 4) => {
-    setTransportRows(n);
-    const updated = saveSettings({ transportRows: n }, deviceId);
-    queryClient.setQueryData(['/api/settings', deviceId], updated);
-  };
-
+  const kioskScale = useKioskScale();
   return (
     <div className="min-h-screen bg-[#0b0b0b] flex flex-col items-center justify-center p-8 fullscreen-wrapper">
       <div className="relative fullscreen-container" style={{ transform: `scale(${kioskScale})`, transformOrigin: 'center center' }}>
@@ -53,41 +27,9 @@ export default function OtherSettings() {
               Other Settings
             </h1>
 
-            <div className="flex flex-col gap-6 w-[400px]">
-              <div className="flex flex-col gap-3">
-                <span
-                  className="text-white font-medium"
-                  style={{ fontFamily: 'Helvetica, Arial, sans-serif', fontSize: '16px' }}
-                >
-                  # of Transportation Rows
-                </span>
-                <div className="flex gap-3">
-                  {([2, 3, 4] as const).map((n) => (
-                    <button
-                      key={n}
-                      onClick={() => handleRowsChange(n)}
-                      className="flex-1 rounded-[6px] flex items-center justify-center cursor-pointer transition-opacity hover:opacity-80"
-                      style={{
-                        height: '44px',
-                        backgroundColor: transportRows === n ? '#FFFFFF' : '#2D2C31',
-                      }}
-                      data-testid={`button-rows-${n}`}
-                    >
-                      <span
-                        className="font-medium"
-                        style={{
-                          fontFamily: 'Helvetica, Arial, sans-serif',
-                          fontSize: '16px',
-                          color: transportRows === n ? '#000000' : '#FFFFFF',
-                        }}
-                      >
-                        {n}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
+            <p style={{ fontFamily: 'Helvetica, Arial, sans-serif', fontSize: '16px', color: '#a8a8a8' }} data-testid="text-other-settings-moved">
+              Display options are now under Settings, in Display &amp; Brightness.
+            </p>
           </div>
           <div className="absolute bottom-[5px] right-[5px]">
             <button className="block p-4" onClick={() => setLocation('/')}>

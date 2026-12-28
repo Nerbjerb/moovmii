@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from "react";
+import { useKioskScale, useDisplayLock } from "@/lib/kioskScale";
 import { useHoldToReset } from "@/lib/holdReset";
 import { useQuery, useQueries } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -167,8 +168,8 @@ export default function Kiosk() {
   const mainRef = useRef<HTMLDivElement>(null);
   usePressScroll(mainRef);
 
-  const scaleMap: Record<string, number> = { '800x480': 1, '1024x600': 1.25, '1280x800': 1.6, '1920x1080': 2.25 };
-  const [kioskScale] = useState(() => scaleMap[localStorage.getItem('kioskResolution') || '800x480'] || 1);
+  const kioskScale = useKioskScale();
+  useDisplayLock(); // the display never scrolls or pinch-zooms
   const deviceId = getDeviceId();
 
   // Paired tablets pull their config from the server (mirrored into localStorage,

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useKioskScale } from "@/lib/kioskScale";
 import { useLocation, useSearch } from "wouter";
 import { ArrowLeft, Home } from "lucide-react";
 import { getDeviceId } from "@/lib/deviceId";
@@ -33,8 +34,7 @@ export default function FerrySettings() {
   const searchString = useSearch();
   const editRow = parseInt(new URLSearchParams(searchString).get("editRow") || "1", 10);
   const deviceId = getDeviceId();
-  const scaleMap: Record<string, number> = { "800x480": 1, "1024x600": 1.25, "1280x800": 1.6, "1920x1080": 2.25 };
-  const [kioskScale] = useState(() => scaleMap[localStorage.getItem("kioskResolution") || "800x480"] || 1);
+  const kioskScale = useKioskScale();
 
   const [view, setView] = useState<View>("line");
   const [selectedLine, setSelectedLine] = useState<FerryLine | null>(null);

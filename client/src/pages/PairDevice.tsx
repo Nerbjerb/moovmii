@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useKioskScale } from "@/lib/kioskScale";
 import { useLocation } from "wouter";
 import { QRCodeSVG } from "qrcode.react";
 import { Smartphone, Tablet } from "lucide-react";
@@ -10,7 +11,6 @@ import moovmiiLogo from "@assets/moovmii logo v2 (White).png";
 // the code before it expires, and polls until a phone claims it — then advances
 // to the kiosk. It also offers setup on the tablet itself (pages/TabletSetup.tsx).
 const font = { fontFamily: "Helvetica, Arial, sans-serif" };
-const scaleMap: Record<string, number> = { "800x480": 1, "1024x600": 1.25, "1280x800": 1.6, "1920x1080": 2.25 };
 const TOKEN_KEY = "moovmii_device_token";
 const PAIR_WEB_URL = "https://app.moovmii.com/pair"; // QR deep-link target (phone)
 // URL shown for manual entry. pair.moovmii.com (a planned forward to
@@ -19,7 +19,7 @@ const PAIR_DISPLAY_URL = "app.moovmii.com/pair";
 
 export default function PairDevice() {
   const [, setLocation] = useLocation();
-  const [kioskScale] = useState(() => scaleMap[localStorage.getItem("kioskResolution") || "800x480"] || 1);
+  const kioskScale = useKioskScale();
   const [code, setCode] = useState<string | null>(null);
   const tokenRef = useRef<string | null>(localStorage.getItem(TOKEN_KEY));
 

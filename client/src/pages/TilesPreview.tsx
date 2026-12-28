@@ -1,6 +1,7 @@
 // /tiles-preview — the tile display with sample data, for checking the look on a
 // real screen. Tap the top half to change the item count, the bottom half to
 // cycle the rain badge. URL: ?n=7&badge=starting|ending|none
+import { useKioskScale } from "@/lib/kioskScale";
 import { useState } from "react";
 import TileScreen, { type TileScreenItem } from "@/components/tiles/TileScreen";
 
@@ -25,15 +26,14 @@ const SAMPLE: TileScreenItem[] = [
 
 const BADGES = ["none", "starting", "ending"] as const;
 const TEXT = { none: null, starting: "Rain starting at 2PM", ending: "Rain ending at 8PM" };
-const SCALE: Record<string, number> = { "800x480": 1, "1024x600": 1.25, "1280x800": 1.6, "1920x1080": 2.25 };
 
 export default function TilesPreview() {
   const q = new URLSearchParams(window.location.search);
   const [n, setN] = useState(Math.min(11, Math.max(2, Number(q.get("n")) || 7)));
   const [badge, setBadge] = useState<(typeof BADGES)[number]>(BADGES.find((b) => b === q.get("badge")) ?? "none");
-  const scale = SCALE[localStorage.getItem("kioskResolution") || "800x480"] || 1;
+  const scale = useKioskScale();
   return (
-    <div className="min-h-screen bg-black flex items-center justify-center overflow-hidden">
+    <div className="h-screen bg-black flex items-center justify-center overflow-hidden">
       <div
         style={{ transform: `scale(${scale})` }}
         onClick={(e) => {

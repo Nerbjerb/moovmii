@@ -9,6 +9,7 @@ import { lineToColor, pathRouteOrder, pathRouteShort, pathRouteColors, getSameCo
 import { MAX_ITEMS } from "@shared/tileLayout";
 import { ItemsView, ClockSizeList } from "@/pages/Edit";
 import { itemKey, clockName, type Sizes } from "@/lib/displayItems";
+import { RAIL_ADAPTERS, isFerryLine } from "@/lib/railAdapters";
 import type { CitibikeStation, CitibikeSlot } from "@/components/CitibikeDockRow";
 import { searchDocks } from "@/lib/citibikeSearch";
 import moovmiiLogo from "@assets/moovmii logo v2 (White).png";
@@ -34,7 +35,7 @@ export const LOCATION_OPTIONS = [
   { id: "Restaurant or Bar", icon: UtensilsCrossed },
   { id: "Other", icon: MoreHorizontal },
 ];
-export type ModeDef = { id: string; label: string; img?: string; Icon?: typeof Car };
+export type ModeDef = { id: string; label: string; img?: string; Icon?: typeof Car; soon?: boolean };
 export const MODES: ModeDef[] = [
   { id: "subway", label: "Subway", img: mtaLogo },
   { id: "sir", label: "Staten Island Railroad", img: sirIcon },
@@ -46,7 +47,7 @@ export const MODES: ModeDef[] = [
   { id: "path", label: "PATH Train", img: pathIcon },
   { id: "njt", label: "NJ Transit", img: njTransitIcon },
   { id: "njtbus", label: "NJ Transit Bus", img: njTransitBusIcon },
-  { id: "nywaterway", label: "NY Waterway (NY/NJ)", img: nyWaterwayLogo },
+  { id: "nywaterway", label: "NY Waterway (NY/NJ)", img: nyWaterwayLogo, soon: true }, // no live data source yet
   { id: "driving", label: "Driving", Icon: Car },
 ];
 type Step = "location" | "address" | "transit" | "subway" | "arrange" | "done";
@@ -54,9 +55,23 @@ type SubPhase = "suggest" | "lines" | "stations";
 type StopCfg = { name: string; dirs: string[]; lines: string[] };
 
 // Modes that have a config sub-flow on the phone. Sequenced in MODES order.
-export const CONFIG_MODES = ["subway", "path", "citibike", "nycbus"];
+export const CONFIG_MODES = ["subway", "sir", "lirr", "mnr", "nycbus", "citibike", "nycferry", "path", "njt", "njtbus", "driving"];
 // Modes with their own screens instead of the shared suggest/routes/stations flow.
-export const BESPOKE = ["citibike", "nycbus"];
+export const BESPOKE = ["citibike", "nycbus", "njtbus", "driving"];
+// Where a mode's screens start: nearby suggestions need an address, NJ Transit
+// buses have none to offer, and driving always opens on its list of places.
+export const firstPhase = (mode: string, hasCoords: boolean): "suggest" | "lines" =>
+  mode === "driving" ? "suggest" : mode === "njtbus" || !hasCoords ? "lines" : "suggest";
+// Lines that share one display item: same-color subway lines at a platform and
+// every ferry route at a landing. Any other line is an item of its own.
+export const tileGroup = (line: string) =>
+  line.startsWith("PATH-") ? line : isFerryLine(line) ? "FERRY" : getSameColorLines(line).slice().sort().join(",");
+export type NjbRoute = { route: string; description: string };
+export type NjbDir = { direction: string; stops: { name: string; stop: string }[] };
+export type NjbPick = { route: string; stop: string; name: string };
+export type DrivePlace = { id: string; name: string; address: string };
+export const driveItem = (from: { name: string; address: string }, to: DrivePlace) =>
+  ({ line: "DRIVING", stop: JSON.stringify({ origin: from.address, destination: to.address, originName: from.name, destName: to.name }), direction: "driving" });
 export const BUS_BOROUGHS = [
   { id: "manhattan", name: "Manhattan" }, { id: "brooklyn", name: "Brooklyn" }, { id: "queens", name: "Queens" },
   { id: "bronx", name: "Bronx" }, { id: "staten_island", name: "Staten Island" },
@@ -89,7 +104,8 @@ export const cbDist = (aLat: number, aLon: number, bLat: number, bLon: number) =
   return dLat * dLat + dLon * dLon; // squared euclidean — fine for nearest-sort
 };
 
-export type RouteMeta = { id: string; label: string; color: string; icon?: string };
+// `named`: show the label beside the icon (ferry routes share one mark, colored per route).
+export type RouteMeta = { id: string; label: string; color: string; icon?: string; named?: boolean };
 // A mode adapter lets the shared config screens render different transit modes.
 export type ModeAdapter = {
   title: string;
@@ -102,9 +118,16 @@ export type ModeAdapter = {
   routeColor: (routeId: string) => string;
   routeIcon: (routeId: string) => string | undefined;
   routeMeta: (routeId: string) => RouteMeta;
+  // Which lines belong to this mode (defaults: PATH lines for PATH, the rest for subway).
+  owns: (line: string) => boolean;
+  noun?: string; // what one stop is called on screen: platform (default), station, landing
+  // What is saved as the item's stop when it is not the station name (ferry: the stop id).
+  stopValue?: (st: { stopId: string; name: string }) => string;
+  stopLabel?: (stop: string) => string;
 };
 const subwayAdapter = (): ModeAdapter => ({
   title: "Subway Setup",
+  owns: (line) => !/^(PATH|LIRR|MNR|NJT|NJB|FERRY)-/.test(line) && line !== "SIR" && line !== "CITIBIKE" && line !== "DRIVING" && !line.includes("_"),
   getNearby: (lat, lon) => getNearestSubwayPlatforms(lat, lon, 9),
   routes: SUBWAY_LINE_ORDER.map((l) => ({ id: l, label: l, color: lineToColor[l] || "#8a8a8a", icon: LINE_ICONS[l] })),
   getRouteStations: (line) => getLineStations(line),
@@ -117,6 +140,7 @@ const subwayAdapter = (): ModeAdapter => ({
 });
 const pathAdapter = (): ModeAdapter => ({
   title: "PATH Setup",
+  owns: (line) => line.startsWith("PATH-"),
   getNearby: (lat, lon) => getNearestPathPlatforms(lat, lon, 8),
   routes: pathRouteOrder.map((rk) => ({ id: rk, label: pathRouteShort[rk] || rk, color: pathRouteColors[rk] || "#8a8a8a" })),
   getRouteStations: (rk) => getPathRouteStations(rk).map((name) => ({ stopId: name, name })),
@@ -127,13 +151,13 @@ const pathAdapter = (): ModeAdapter => ({
   routeIcon: () => undefined,
   routeMeta: (rk) => ({ id: rk, label: pathRouteShort[rk] || rk, color: pathRouteColors[rk] || "#8a8a8a" }),
 });
-export const ADAPTERS: Record<string, () => ModeAdapter> = { subway: subwayAdapter, path: pathAdapter };
+export const ADAPTERS: Record<string, () => ModeAdapter> = { subway: subwayAdapter, path: pathAdapter, ...RAIL_ADAPTERS };
 
 // Add mode: the phone settings editor (pages/Edit.tsx) reuses one transit mode's
 // picker screens to add items to an existing display. Nothing is loaded or
 // saved here; the picked items are handed back to the host.
 export type SetupAddHost = {
-  mode: "subway" | "path" | "citibike" | "nycbus";
+  mode: string; // any of CONFIG_MODES except driving
   coords: { lat: number; lon: number } | null;
   onDone: (items: { line: string; stop: string; direction: string }[]) => void;
   onCancel: () => void;
@@ -161,7 +185,7 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
 
   // Per-mode config (subway, PATH, …)
   const [modeStep, setModeStep] = useState(0); // index into the selected config-capable modes
-  const [subPhase, setSubPhase] = useState<SubPhase>(add && !add.coords ? "lines" : "suggest");
+  const [subPhase, setSubPhase] = useState<SubPhase>(add ? firstPhase(add.mode, !!add.coords) : "suggest");
   const [selectedLines, setSelectedLines] = useState<string[]>([]);
   const [lineStep, setLineStep] = useState(0);
   const [expanded, setExpanded] = useState<string | null>(null); // stopId
@@ -192,6 +216,21 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
   const [busDirs, setBusDirs] = useState<BusDir[] | null>(null);
   const [busDirIdx, setBusDirIdx] = useState(0);
   const [busFilter, setBusFilter] = useState("");
+
+  // NJ Transit bus: route -> direction -> stop
+  const [njbRoutes, setNjbRoutes] = useState<NjbRoute[] | null>(null);
+  const [njbFilter, setNjbFilter] = useState("");
+  const [njbRoute, setNjbRoute] = useState<NjbRoute | null>(null);
+  const [njbDirs, setNjbDirs] = useState<NjbDir[] | null>(null);
+  const [njbDirIdx, setNjbDirIdx] = useState(0);
+  const [njbSel, setNjbSel] = useState<Record<string, NjbPick>>({});
+
+  // Driving: places to drive to from the setup address (or a typed start).
+  const [driveFrom, setDriveFrom] = useState("");
+  const [drivePlaces, setDrivePlaces] = useState<DrivePlace[]>([]);
+  const [driveSel, setDriveSel] = useState<string[]>([]);
+  const [placeName, setPlaceName] = useState("");
+  const [placeAddress, setPlaceAddress] = useState("");
 
   const locWord = (locationType === "Other" ? otherLabel : locationType) || "space";
 
@@ -238,6 +277,32 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
       .then((d) => setBusDirs(Array.isArray(d.directions) ? d.directions : []))
       .catch(() => setBusDirs([]));
   }, [busRoute]);
+  useEffect(() => {
+    if (activeMode !== "njtbus" || step !== "subway" || njbRoutes !== null) return;
+    fetch("/api/njtbus/routes").then((r) => (r.ok ? r.json() : []))
+      .then((d) => setNjbRoutes(Array.isArray(d) ? d : [])).catch(() => setNjbRoutes([]));
+  }, [activeMode, step, njbRoutes]);
+  useEffect(() => {
+    if (!njbRoute) return;
+    setNjbDirs(null);
+    fetch(`/api/njtbus/directions?route=${encodeURIComponent(njbRoute.route)}`).then((r) => (r.ok ? r.json() : { directions: [] }))
+      .then((d) => setNjbDirs(Array.isArray(d.directions) ? d.directions : [])).catch(() => setNjbDirs([]));
+  }, [njbRoute]);
+  const njbKey = (b: NjbPick) => `${b.route}|${b.stop}`;
+  const njbToggle = (b: NjbPick) =>
+    setNjbSel((prev) => { const next = { ...prev }; if (next[njbKey(b)]) delete next[njbKey(b)]; else next[njbKey(b)] = b; return next; });
+  // The start of every drive: the setup address, or one typed on the driving screen.
+  const driveStart = { name: locationType === "Other" ? (otherLabel || "Start") : (locationType || "Start"), address: address.trim() || driveFrom.trim() };
+  const driveItems = () => (driveStart.address ? drivePlaces.filter((pl) => driveSel.includes(pl.id)).map((pl) => driveItem(driveStart, pl)) : []);
+  const savePlace = () => {
+    if (!placeAddress.trim()) return;
+    const pl: DrivePlace = { id: `loc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name: placeName.trim() || placeAddress.split(",")[0], address: placeAddress.trim() };
+    setDrivePlaces((x) => [...x, pl]);
+    setDriveSel((x) => [...x, pl.id]);
+    setPlaceName(""); setPlaceAddress("");
+    back();
+  };
+
   const busKey = (b: BusPick) => `${b.routeId}|${b.stopId}`;
   const busToggle = (b: BusPick) =>
     setBusSel((prev) => {
@@ -369,8 +434,10 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
   // ---- navigation ----
   // Reset the per-mode sub-flow to its first screen (suggestions if we have an
   // address, else straight to the route picker).
-  const startMode = (c: { lat: number; lon: number } | null) => {
+  const startMode = (c: { lat: number; lon: number } | null, mode: string) => {
     setStep("subway");
+    setNjbRoute(null);
+    setNjbFilter("");
     setAddOther(false);
     setSelectedLines([]);
     setLineStep(0);
@@ -379,7 +446,7 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
     setCbSearch("");
     setBusRoute(null);
     setBusFilter("");
-    setSubPhase(c ? "suggest" : "lines");
+    setSubPhase(firstPhase(mode, !!c));
   };
   const enterConfig = async () => {
     let c = coords;
@@ -390,14 +457,14 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
     const seq = MODES.filter((m) => modes.includes(m.id) && CONFIG_MODES.includes(m.id)).map((m) => m.id);
     if (seq.length === 0) { goArrange(); return; }
     setModeStep(0);
-    startMode(c);
+    startMode(c, seq[0]);
   };
   // Finish the current mode: advance to the next selected mode, or complete setup.
   const advanceMode = () => {
     if (add) { add.onDone(buildTileDrafts().map(({ line, stop, direction }) => ({ line, stop, direction }))); return; }
     if (modeStep < activeModes.length - 1) {
       setModeStep(modeStep + 1);
-      startMode(coords);
+      startMode(coords, activeModes[modeStep + 1]);
     } else {
       goArrange();
     }
@@ -417,10 +484,11 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
     // cards, or picking red-uptown + green-downtown would also produce
     // red-downtown + green-uptown.
     for (const card of Object.values(suggestSel))
-      for (const line of card.lines) add(line, card.station, card.direction);
+      for (const line of card.lines) add(line, card.stopValue ?? card.station, card.direction);
     // Manual station picker: the chosen dirs × lines per station is intended.
-    for (const sc of Object.values(cfg))
-      for (const dir of sc.dirs) for (const line of sc.lines) add(line, sc.name, dir);
+    // A ferry landing is saved by its stop id, everything else by station name.
+    for (const [stopId, sc] of Object.entries(cfg))
+      for (const dir of sc.dirs) for (const line of sc.lines) add(line, stopId.startsWith("ferry:") ? stopId.slice(6) : sc.name, dir);
     return favs;
   };
 
@@ -431,8 +499,7 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
     const byKey = new Map<string, TileDraft>();
     for (const f of buildFavorites()) {
       const isPath = f.line.startsWith("PATH-");
-      const group = isPath ? f.line : getSameColorLines(f.line).slice().sort().join(",");
-      const key = `${f.stop}|${f.direction}|${group}`;
+      const key = `${f.stop}|${f.direction}|${tileGroup(f.line)}`;
       const existing = byKey.get(key);
       if (existing) { if (!existing.lines.includes(f.line)) existing.lines.push(f.line); continue; }
       const d: TileDraft = {
@@ -445,6 +512,10 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
     for (const b of Object.values(busSel)) {
       out.push({ key: `bus|${busKey(b)}`, line: b.routeId, stop: b.stopId, direction: "Uptown", mode: "bus", title: titleCase(b.stopName), sub: b.headsign ? `To ${titleCase(b.headsign)}` : "Bus", lines: [b.shortName] });
     }
+    for (const b of Object.values(njbSel)) {
+      out.push({ key: `njb|${njbKey(b)}`, line: `NJB-${b.route}`, stop: b.stop, direction: b.name, mode: "njtbus", title: titleCase(b.name), sub: "NJ Transit bus", lines: [b.route] });
+    }
+    if (modes.includes("driving")) for (const t of driveItems()) out.push({ key: `drive|${t.stop}`, ...t, mode: "driving", title: "Drive", sub: "Driving", lines: [] });
     for (const dock of cbSlots) {
       out.push({ key: `cb|${dock.id}`, line: "CITIBIKE", stop: JSON.stringify({ id: dock.id, name: dock.name }), direction: "citibike", mode: "citibike", title: dock.name, sub: "Citi Bike dock", lines: [] });
     }
@@ -484,6 +555,8 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
       tileSizes: Object.fromEntries(Object.entries(arrSizes).filter(([k]) => live.has(k))),
       hiddenTiles: arrHidden.filter((k) => live.has(k)),
       clockSize: arrClock,
+      // Places typed on the driving step are kept for later drives.
+      ...(drivePlaces.length && driveStart.address ? { drivingLocations: [{ id: "loc-start", name: driveStart.name, address: driveStart.address }, ...drivePlaces] } : {}),
     };
     setSaving(true);
     try {
@@ -543,6 +616,7 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
   if (!loaded) return <Centered>Loading…</Centered>;
 
   const curLine = selectedLines[lineStep];
+  const noun = adapter.noun ?? (activeMode === "subway" || activeMode === "path" ? "platform" : "station");
 
   // location, address, modes, one step per mode with screens, then arrange
   const stepNo = step === "location" ? 1 : step === "address" ? 2 : step === "transit" ? 3
@@ -609,14 +683,14 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
           <StepBody title={`What modes of transportation do you use from your ${locWord}? Select all that apply.`}>
             <div style={{ display: "flex", flexDirection: "column", gap: "9px", overflowY: "auto" }}>
               {MODES.map((m) => {
-                const selected = modes.includes(m.id);
+                const selected = modes.includes(m.id) && !m.soon;
                 return (
-                  <button key={m.id} onClick={() => setModes((x) => x.includes(m.id) ? x.filter((i) => i !== m.id) : [...x, m.id])} style={rowStyle(selected, 52)}>
+                  <button key={m.id} disabled={m.soon} data-testid={`mode-${m.id}`} onClick={() => setModes((x) => x.includes(m.id) ? x.filter((i) => i !== m.id) : [...x, m.id])} style={{ ...rowStyle(selected && !m.soon, 52), opacity: m.soon ? 0.45 : 1, cursor: m.soon ? "default" : "pointer" }}>
                     <span style={{ width: "30px", display: "flex", justifyContent: "center", flexShrink: 0 }}>
                       {m.img ? <img src={m.img} alt="" style={{ maxHeight: "22px", maxWidth: "30px", objectFit: "contain" }} /> : m.Icon ? <m.Icon className="w-5 h-5" /> : null}
                     </span>
                     <span style={{ fontSize: "15px", fontWeight: 600, flex: 1, textAlign: "left" }}>{m.label}</span>
-                    {selected && <Check className="w-5 h-5" style={{ color: YELLOW }} />}
+                    {m.soon ? <span style={{ fontSize: "12px", fontWeight: 700, color: "#bbb", border: "1px solid #555", borderRadius: "10px", padding: "2px 9px" }}>Soon</span> : selected && <Check className="w-5 h-5" style={{ color: YELLOW }} />}
                   </button>
                 );
               })}
@@ -625,9 +699,9 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
         )}
 
         {step === "subway" && !BESPOKE.includes(activeMode) && subPhase === "suggest" && (
-          <StepBody title={adapter.title} subtitle="We recommend these stations based on your location">
+          <StepBody title={adapter.title} subtitle={`We recommend these ${noun}s based on your location`}>
             <div style={{ display: "flex", flexDirection: "column", gap: "9px", overflowY: "auto" }}>
-              {realPlatforms === null ? <Dim>Finding nearby platforms…</Dim> : realPlatforms.length === 0 ? <Dim>No suggestions — add platforms below.</Dim> :
+              {realPlatforms === null ? <Dim>Finding nearby {noun}s…</Dim> : realPlatforms.length === 0 ? <Dim>No suggestions. Add {noun}s below.</Dim> :
                 realPlatforms.map((p) => {
                   const on = !!suggestSel[p.key];
                   return (
@@ -642,14 +716,14 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
                 })}
               {/* Selecting this doesn't navigate; it makes the bottom button become "Next" → lines picker. */}
               <button onClick={() => setAddOther((v) => !v)} style={{ ...rowStyle(addOther, 56), justifyContent: "center", color: addOther ? "#fff" : "#ddd" }}>
-                <span style={{ fontSize: "14px", fontWeight: 600 }}>Add other platforms to main screen</span>
+                <span style={{ fontSize: "14px", fontWeight: 600 }}>Add other {noun}s to main screen</span>
               </button>
             </div>
           </StepBody>
         )}
 
         {step === "subway" && !BESPOKE.includes(activeMode) && subPhase === "lines" && (
-          <StepBody title={adapter.title} subtitle="Which lines do you use? Lines from previous screens are selected.">
+          <StepBody title={adapter.title} subtitle={noun === "landing" ? "Which routes do you use? Routes from previous screens are selected." : "Which lines do you use? Lines from previous screens are selected."}>
             <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", justifyContent: "center", overflowY: "auto" }}>
               {adapter.routes.map((r) => (
                 <RouteButton key={r.id} meta={r} on={selectedLines.includes(r.id)} size={58}
@@ -660,7 +734,7 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
         )}
 
         {step === "subway" && !BESPOKE.includes(activeMode) && subPhase === "stations" && curLine && (
-          <StepBody title={adapter.title} subtitleNode={<><span>Select platform for</span><RouteInline meta={adapter.routeMeta(curLine)} /></>}>
+          <StepBody title={adapter.title} subtitleNode={<><span>Select {noun} for</span><RouteInline meta={adapter.routeMeta(curLine)} /></>}>
             <div className="show-scrollbar" style={{ overflowY: "auto", flex: 1, minHeight: 0, paddingLeft: "4px" }}>
               {adapter.getRouteStations(curLine).map((st) => {
                 const isOpen = expanded === st.stopId;
@@ -858,6 +932,100 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
           </StepBody>
         )}
 
+        {step === "subway" && activeMode === "njtbus" && subPhase === "lines" && (
+          <StepBody title="NJ Transit Bus Setup" subtitle="Find your route by number or name">
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px", flex: 1, minHeight: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", height: "48px", borderRadius: "12px", backgroundColor: "#1c1c1f", border: "2px solid #2d2d31", padding: "0 14px", flexShrink: 0 }}>
+                <Search className="w-4 h-4" style={{ color: "#888", flexShrink: 0 }} />
+                <input value={njbFilter} onChange={(e) => setNjbFilter(e.target.value)} placeholder="Route number or name…" autoComplete="off" data-testid="input-njb-route"
+                  style={{ ...font, flex: 1, background: "transparent", border: "none", color: "#fff", fontSize: "15px", outline: "none" }} />
+              </div>
+              <div className="show-scrollbar" style={{ display: "flex", flexDirection: "column", gap: "8px", overflowY: "auto", flex: 1, minHeight: 0 }}>
+                {njbRoutes === null ? <Dim>Loading routes…</Dim> : njbRoutes.length === 0 ? <Dim>NJ Transit routes could not be loaded. Try again in a moment.</Dim> :
+                  njbRoutes
+                    .filter((r) => { const q = njbFilter.trim().toLowerCase(); return !q || r.route.toLowerCase().includes(q) || r.description.toLowerCase().includes(q); })
+                    .slice(0, 60)
+                    .map((r) => (
+                      <button key={r.route} onClick={() => { setNjbRoute(r); setNjbDirIdx(0); setSubPhase("stations"); }} style={rowStyle(false, 50)} data-testid={`njb-route-${r.route}`}>
+                        <NjbBadge name={r.route} />
+                        <span style={{ fontSize: "14px", fontWeight: 600, flex: 1, textAlign: "left" }}>{titleCase(r.description || r.route)}</span>
+                      </button>
+                    ))}
+              </div>
+            </div>
+          </StepBody>
+        )}
+
+        {step === "subway" && activeMode === "njtbus" && subPhase === "stations" && njbRoute && (
+          <StepBody title="NJ Transit Bus Setup" subtitleNode={<><span>Pick your stop for</span><NjbBadge name={njbRoute.route} /></>}>
+            {njbDirs === null ? <Dim>Loading stops…</Dim> : njbDirs.length === 0 ? <Dim>No stops found for this route.</Dim> : (
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px", flex: 1, minHeight: 0 }}>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", flexShrink: 0 }}>
+                  {njbDirs.map((d, i) => <Pill key={d.direction} on={njbDirIdx === i} label={titleCase(d.direction)} onClick={() => setNjbDirIdx(i)} />)}
+                </div>
+                <div className="show-scrollbar" style={{ display: "flex", flexDirection: "column", gap: "8px", overflowY: "auto", flex: 1, minHeight: 0 }}>
+                  {(njbDirs[njbDirIdx]?.stops ?? []).map((st) => {
+                    const pick: NjbPick = { route: njbRoute.route, stop: st.stop, name: st.name };
+                    const on = !!njbSel[njbKey(pick)];
+                    return (
+                      <button key={st.stop} onClick={() => njbToggle(pick)} style={rowStyle(on, 48)} data-testid={`njb-stop-${st.stop}`}>
+                        <span style={{ fontSize: "14px", fontWeight: 600, flex: 1, textAlign: "left" }}>{titleCase(st.name)}</span>
+                        {on && <Check className="w-5 h-5" style={{ color: YELLOW, flexShrink: 0 }} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </StepBody>
+        )}
+
+        {step === "subway" && activeMode === "driving" && subPhase === "suggest" && (
+          <StepBody title="Driving Setup" subtitle={`Where do you drive from your ${locWord.toLowerCase()}? Each place becomes one drive time.`}>
+            <div style={{ display: "flex", flexDirection: "column", gap: "9px", overflowY: "auto" }}>
+              {address.trim() ? (
+                <div style={{ ...rowStyle(false, 56), cursor: "default" }} data-testid="drive-start">
+                  <Home className="w-5 h-5" style={{ flexShrink: 0 }} />
+                  <div style={{ flex: 1, textAlign: "left", minWidth: 0 }}>
+                    <div style={{ fontSize: "15px", fontWeight: 700 }}>From {driveStart.name}</div>
+                    <div style={{ fontSize: "12px", color: "#999", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{address}</div>
+                  </div>
+                </div>
+              ) : (
+                <AddressInput value={driveFrom} onChange={setDriveFrom} placeholder="Starting address…" testId="input-drive-from" />
+              )}
+              {drivePlaces.map((pl) => {
+                const on = driveSel.includes(pl.id);
+                return (
+                  <button key={pl.id} onClick={() => setDriveSel((x) => (on ? x.filter((i) => i !== pl.id) : [...x, pl.id]))} style={rowStyle(on, 56)} data-testid={`drive-place-${pl.name}`}>
+                    <Car className="w-5 h-5" style={{ flexShrink: 0 }} />
+                    <div style={{ flex: 1, textAlign: "left", minWidth: 0 }}>
+                      <div style={{ fontSize: "15px", fontWeight: 700 }}>To {pl.name}</div>
+                      <div style={{ fontSize: "12px", color: "#999", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{pl.address}</div>
+                    </div>
+                    {on && <Check className="w-5 h-5" style={{ color: YELLOW, flexShrink: 0 }} />}
+                  </button>
+                );
+              })}
+              <button onClick={() => setSubPhase("lines")} style={{ ...rowStyle(false, 56), justifyContent: "center", color: "#ddd" }} data-testid="button-drive-add-place">
+                <Plus className="w-4 h-4" /><span style={{ fontSize: "14px", fontWeight: 600 }}>Add a place you drive to</span>
+              </button>
+            </div>
+          </StepBody>
+        )}
+
+        {step === "subway" && activeMode === "driving" && subPhase === "lines" && (
+          <StepBody title="Driving Setup" subtitle="Add a place you drive to">
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+              <input value={placeName} onChange={(e) => setPlaceName(e.target.value.slice(0, 40))} placeholder="Name (Work, School, Gym…)" autoComplete="off" data-testid="input-place-name"
+                style={{ ...font, height: "52px", borderRadius: "12px", backgroundColor: "#1c1c1f", border: "2px solid #2d2d31", color: "#fff", padding: "0 16px", fontSize: "15px", outline: "none" }} />
+              <AddressInput value={placeAddress} onChange={setPlaceAddress} placeholder="Address…" testId="input-place-address" />
+              <button onClick={savePlace} disabled={!placeAddress.trim()} data-testid="button-save-place"
+                style={{ ...font, height: "50px", borderRadius: "12px", border: "none", backgroundColor: placeAddress.trim() ? YELLOW : "#2d2d31", color: placeAddress.trim() ? "#000" : "#777", fontSize: "16px", fontWeight: 700, cursor: placeAddress.trim() ? "pointer" : "default" }}>Save place</button>
+            </div>
+          </StepBody>
+        )}
+
         {step === "arrange" && (() => {
           const list = arranged ?? [];
           const items = list.map(({ line, stop, direction }) => ({ line, stop, direction }));
@@ -933,6 +1101,8 @@ export function SetupFlow({ add }: { add?: SetupAddHost }) {
       if (subPhase === "suggest") { if (addOther) setSubPhase("lines"); else advanceMode(); }
       else if (subPhase === "stations") advanceMode();
     }
+    else if (step === "subway" && activeMode === "njtbus") { if (subPhase === "stations") advanceMode(); }
+    else if (step === "subway" && activeMode === "driving") { if (subPhase === "suggest") advanceMode(); }
     else if (step === "subway" && activeMode === "citibike") {
       // Citibike: suggest=nearby, lines=boroughs (tap auto-advances), stations=search.
       if (subPhase === "suggest") { if (addOther) setSubPhase("lines"); else advanceMode(); }
@@ -978,7 +1148,47 @@ export function BusBadge({ name }: { name: string }) {
     </span>
   );
 }
-type TileDraft = { key: string; line: string; stop: string; direction: string; mode: "subway" | "path" | "citibike" | "bus"; title: string; sub: string; lines: string[] };
+// NJ Transit bus route badge: white number on NJ Transit's dark blue.
+export function NjbBadge({ name }: { name: string }) {
+  return (
+    <span style={{ ...font, display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: "40px", height: "26px", padding: "0 6px", borderRadius: "5px", backgroundColor: "#1A2B57", border: "1px solid #5a6a99", color: "#fff", fontWeight: 700, fontSize: "13px", flexShrink: 0, whiteSpace: "nowrap", boxSizing: "border-box" }}>{name}</span>
+  );
+}
+// An address field with suggestions underneath; picking one fills the field.
+function AddressInput({ value, onChange, placeholder, testId }: { value: string; onChange: (v: string) => void; placeholder: string; testId?: string }) {
+  const [list, setList] = useState<string[]>([]);
+  const picked = useRef("");
+  useEffect(() => {
+    if (value.trim().length < 3 || value === picked.current) { setList([]); return; }
+    const t = setTimeout(async () => {
+      try {
+        const r = await fetch(`/api/driving/autocomplete?input=${encodeURIComponent(value)}`);
+        const j = await r.json();
+        const raw = Array.isArray(j) ? j : (j?.predictions ?? []);
+        setList(raw.slice(0, 4).map((p: any) => (typeof p === "string" ? p : p?.description ?? p?.label ?? "")).filter((x: string) => !!x));
+      } catch { setList([]); }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [value]);
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", gap: "10px", height: "52px", borderRadius: "12px", backgroundColor: "#1c1c1f", border: "2px solid #2d2d31", padding: "0 16px" }}>
+        <Search className="w-4 h-4" style={{ color: "#888", flexShrink: 0 }} />
+        <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} autoComplete="off" data-testid={testId}
+          style={{ ...font, flex: 1, background: "transparent", border: "none", color: "#fff", fontSize: "15px", outline: "none" }} />
+      </div>
+      {list.length > 0 && (
+        <div style={{ marginTop: "8px", borderRadius: "12px", overflow: "hidden", border: "1px solid #2d2d31" }}>
+          {list.map((x, i) => (
+            <button key={i} onClick={() => { picked.current = x; onChange(x); setList([]); }} data-testid={`${testId}-suggestion-${i}`}
+              style={{ ...font, width: "100%", textAlign: "left", background: "#141416", border: "none", borderTop: i ? "1px solid #242427" : "none", color: "#ddd", padding: "13px 16px", fontSize: "14px", cursor: "pointer" }}>{x}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+type TileDraft = { key: string; line: string; stop: string; direction: string; mode: string; title: string; sub: string; lines: string[] };
 function rowStyle(selected: boolean, h = 54): React.CSSProperties {
   return { ...font, width: "100%", minHeight: `${h}px`, borderRadius: "14px", backgroundColor: selected ? "#2a2a2e" : "#1c1c1f", border: `2px solid ${selected ? YELLOW : "transparent"}`, display: "flex", alignItems: "center", gap: "14px", padding: "0 16px", cursor: "pointer", color: "#fff" };
 }
@@ -990,17 +1200,26 @@ function RouteButton({ meta, on, size, disabled, locked, onClick }: { meta: Rout
     display: "flex", alignItems: "center", justifyContent: "center",
     cursor: inert ? "default" : "pointer", opacity: disabled ? 0.3 : (on ? 1 : 0.55),
   };
+  if (meta.icon && meta.named) {
+    return (
+      <button disabled={disabled} onClick={inert ? undefined : onClick} data-testid={`route-${meta.id}`}
+        style={{ ...common, height: `${Math.min(size, 46)}px`, padding: "0 12px 0 8px", gap: "8px", backgroundColor: "#1c1c1f" }}>
+        <img src={meta.icon} alt="" style={{ width: `${Math.round(Math.min(size, 46) * 0.62)}px`, height: `${Math.round(Math.min(size, 46) * 0.62)}px` }} />
+        <span style={{ ...font, color: "#fff", fontWeight: 700, fontSize: "13px", whiteSpace: "nowrap" }}>{meta.label}</span>
+      </button>
+    );
+  }
   if (meta.icon) {
     return (
-      <button disabled={disabled} onClick={inert ? undefined : onClick}
+      <button disabled={disabled} onClick={inert ? undefined : onClick} data-testid={`route-${meta.id}`}
         style={{ ...common, width: `${size}px`, height: `${size}px`, backgroundColor: "#1c1c1f" }}>
         <img src={meta.icon} alt={meta.label} style={{ width: `${Math.round(size * 0.66)}px`, height: `${Math.round(size * 0.66)}px` }} />
       </button>
     );
   }
   return (
-    <button disabled={disabled} onClick={inert ? undefined : onClick}
-      style={{ ...common, height: `${size}px`, padding: "0 14px", backgroundColor: meta.color }}>
+    <button disabled={disabled} onClick={inert ? undefined : onClick} data-testid={`route-${meta.id}`}
+      style={{ ...common, height: `${Math.min(size, 46)}px`, padding: "0 14px", backgroundColor: meta.color }}>
       <span style={{ ...font, color: "#fff", fontWeight: 700, fontSize: "12px", whiteSpace: "nowrap", letterSpacing: "0.3px" }}>{meta.label}</span>
     </button>
   );
@@ -1021,7 +1240,7 @@ function RouteBadges({ adapter, routes }: { adapter: ModeAdapter; routes: string
 // Inline route badge used in a subtitle.
 function RouteInline({ meta }: { meta: RouteMeta }) {
   return meta.icon
-    ? <img src={meta.icon} alt={meta.label} style={{ width: "22px", height: "22px", verticalAlign: "middle", margin: "0 2px" }} />
+    ? <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", margin: "0 2px" }}><img src={meta.icon} alt={meta.label} style={{ width: "22px", height: "22px" }} />{meta.named && <span style={{ color: "#fff", fontWeight: 700 }}>{meta.label}</span>}</span>
     : <span style={{ ...font, backgroundColor: meta.color, color: "#fff", fontWeight: 700, fontSize: "12px", borderRadius: "6px", padding: "2px 8px", margin: "0 2px" }}>{meta.label}</span>;
 }
 function Pill({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) {

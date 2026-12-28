@@ -3,7 +3,6 @@ import { ArrowLeft, ChevronRight, ChevronUp, ChevronDown, X, Plus, Search, Check
 import { SetupFlow, type SetupAddHost } from "@/pages/Setup";
 import { pathDirLabel } from "@/lib/pathSuggest";
 import { describe, useItemNames, summarize, counterLine, MiniGrid, SizeButtons, HideButton, placeText, sectionsOf, moveInSection, reorderForHide, SectionHeading, CLOCK_OPTIONS, clockName, clockOnlyLayout, itemKey, parseJson, type Item, type Sizes } from "@/lib/displayItems";
-import { FERRY_LINES, FERRY_LINE_MAP } from "@/lib/ferryConfig";
 import { TIME_OPTIONS, formatTime12, DEFAULT_SCREEN_DIM } from "@/lib/screenDim";
 import { pathRouteShort, pathRouteColors } from "@shared/stopMetadata";
 import { MAX_ITEMS, type TileSize } from "@shared/tileLayout";
@@ -30,14 +29,19 @@ type Config = {
 };
 type Patch = { name?: string; settings?: Partial<NonNullable<Config["settings"]>>; extra?: DeviceExtra; tiles?: Item[]; onboarding?: Partial<NonNullable<Config["onboarding"]>> };
 type View = "home" | "items" | "clock" | "display" | "general" | "transport"
-  | "add:subway" | "add:path" | "add:nycbus" | "add:citibike" | "add:ferry" | "add:driving";
+  | "add:subway" | "add:path" | "add:nycbus" | "add:citibike" | "add:nycferry" | "add:lirr" | "add:mnr" | "add:sir" | "add:njt" | "add:njtbus" | "add:driving";
 
 const ADD_MODES: { view: View; label: string }[] = [
   { view: "add:subway", label: "Subway" },
   { view: "add:nycbus", label: "NYC Bus" },
   { view: "add:citibike", label: "Citi Bike" },
   { view: "add:path", label: "PATH Train" },
-  { view: "add:ferry", label: "NYC Ferry" },
+  { view: "add:lirr", label: "LIRR" },
+  { view: "add:mnr", label: "Metro-North" },
+  { view: "add:sir", label: "Staten Island Rwy" },
+  { view: "add:njt", label: "NJ Transit" },
+  { view: "add:njtbus", label: "NJ Transit Bus" },
+  { view: "add:nycferry", label: "NYC Ferry" },
   { view: "add:driving", label: "Driving" },
 ];
 
@@ -259,14 +263,15 @@ export default function Edit() {
     back();
   };
 
-  if (view === "add:subway" || view === "add:path" || view === "add:nycbus" || view === "add:citibike") {
-    const host: SetupAddHost = { mode: view.slice(4) as SetupAddHost["mode"], coords, onDone: addItems, onCancel: back };
+  // Every mode but driving reuses its first-time setup screens.
+  if (view.startsWith("add:") && view !== "add:driving") {
+    const host: SetupAddHost = { mode: view.slice(4), coords, onDone: addItems, onCancel: back };
     return <SetupFlow key={view} add={host} />;
   }
 
   const title: Record<string, string> = {
     items: "What's on the display", clock: "Clock & weather size", display: "Brightness & night dimming", general: "Clock, weather & location",
-    transport: "Travel time, Citi Bike & driving", "add:ferry": "Add a ferry", "add:driving": "Add a drive",
+    transport: "Travel time, Citi Bike & driving", "add:driving": "Add a drive",
   };
 
   return (
@@ -306,7 +311,6 @@ export default function Edit() {
 
       {view === "clock" && <ClockSizeList clockSize={clockSize} onPick={(size) => save({ extra: { clockSize: size } })} />}
 
-      {view === "add:ferry" && <FerryAdd onAdd={(t) => addItems([t])} />}
       {view === "add:driving" && (
         <DrivingAdd places={places} onPlaces={(next) => save({ extra: { drivingLocations: next } })} onAdd={(t) => addItems([t])} />
       )}
@@ -466,45 +470,6 @@ export function ItemsView({ items, tileMode, saved, sizes, clockSize, hiddenKeys
             ))}
           </div>
         </div>
-      )}
-    </div>
-  );
-}
-
-function FerryAdd({ onAdd }: { onAdd: (t: Item) => void }) {
-  const [routeId, setRouteId] = useState<string | null>(null);
-  const [stopId, setStopId] = useState<string | null>(null);
-  const [direction, setDirection] = useState<"Inbound" | "Outbound">("Inbound");
-  const line = routeId ? FERRY_LINE_MAP[routeId] : null;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "18px", marginTop: "14px" }}>
-      <div>
-        <Label>Ferry line</Label>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "10px" }}>
-          {FERRY_LINES.filter((l) => l.stops.length > 0).map((l) => (
-            <Chip key={l.routeId} on={routeId === l.routeId} label={l.name} onClick={() => { setRouteId(l.routeId); setStopId(null); }} />
-          ))}
-        </div>
-      </div>
-      {line && (
-        <div>
-          <Label>Stop</Label>
-          <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}>
-            {line.stops.map((s) => (
-              <button key={s.id} onClick={() => setStopId(s.id)} style={{ ...rowBox, cursor: "pointer", border: `2px solid ${stopId === s.id ? "#fff" : "transparent"}`, ...font, fontSize: "15px", fontWeight: 600, color: "#fff" }}>
-                <span style={{ flex: 1, textAlign: "left" }}>{s.name}</span>
-                {stopId === s.id && <Check className="w-5 h-5" />}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      {line && stopId && (
-        <>
-          <Choice label="Direction" value={direction} options={[["Inbound", "Inbound"], ["Outbound", "Outbound"]]} onChange={(v) => setDirection(v as "Inbound" | "Outbound")} />
-          <Hint>Inbound is toward Manhattan (Wall St/Pier 11). Outbound is away from Manhattan.</Hint>
-          <button style={primaryButton(false)} onClick={() => onAdd({ line: `FERRY-${line.routeId}`, stop: stopId, direction })} data-testid="button-add-ferry">Add to display</button>
-        </>
       )}
     </div>
   );

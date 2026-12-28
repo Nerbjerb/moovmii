@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useKioskScale } from "@/lib/kioskScale";
 import { useLocation, useSearch } from "wouter";
 import { ArrowLeft, Home, MapPin, Search, Pencil, Plus } from "lucide-react";
 import { queryClient } from "@/lib/queryClient";
@@ -43,8 +44,7 @@ export default function DrivingSettings() {
   const [, setLocation] = useLocation();
   const searchString = useSearch();
   const editRow = parseInt(new URLSearchParams(searchString).get("editRow") || "1", 10);
-  const scaleMap: Record<string, number> = { "800x480": 1, "1024x600": 1.25, "1280x800": 1.6, "1920x1080": 2.25 };
-  const [kioskScale] = useState(() => scaleMap[localStorage.getItem("kioskResolution") || "800x480"] || 1);
+  const kioskScale = useKioskScale();
   const deviceId = getDeviceId();
 
   // Saved locations library. Legacy slot addresses (from before the library

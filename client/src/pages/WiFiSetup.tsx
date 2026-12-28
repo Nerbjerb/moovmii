@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useKioskScale } from "@/lib/kioskScale";
 import { useLocation } from "wouter";
 import { Wifi, Lock, Eye, EyeOff, CheckCircle, Loader, ArrowLeft } from "lucide-react";
 
@@ -40,8 +41,7 @@ function SignalBars({ strength }: { strength: 1 | 2 | 3 | 4 }) {
 
 export default function WiFiSetup() {
   const [, navigate] = useLocation();
-  const scaleMap: Record<string, number> = { '800x480': 1, '1024x600': 1.25, '1280x800': 1.6, '1920x1080': 2.25 };
-  const [kioskScale] = useState(() => scaleMap[localStorage.getItem('kioskResolution') || '800x480'] || 1);
+  const kioskScale = useKioskScale();
   const [screen, setScreen] = useState<Screen>("list");
   const [selected, setSelected] = useState<Network | null>(null);
   const [password, setPassword] = useState("");

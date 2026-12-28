@@ -1,4 +1,4 @@
-# moovmii — Factory Sample Test (App Version 1.1)
+# moovmii — Factory Sample Test (App Version 1.3)
 
 **Purpose:** install the moovmii app on one sample tablet, confirm it starts and runs as the only thing on the device, and complete one full setup. Please return the checklist in Section 6 with photos or short videos.
 
@@ -13,7 +13,7 @@
 | Item | Notes |
 |---|---|
 | 1 sample tablet | **Factory reset, with no Google account or any other account added.** |
-| The moovmii app file (APK) | Two files are provided. Section 2 explains which one to use. |
+| The moovmii app file (APK) | One file is provided: `app-armeabi-v7a-debug.apk`. See Section 2. |
 | PC with `adb` and a USB data cable | Only needed for Method A. |
 | Wi-Fi with internet | WPA/WPA2 password or open network. Login-page (hotel style) and enterprise 802.1x networks are not supported. |
 | A mobile phone with a web browser | Any phone. It must be able to open `https://app.moovmii.com`. |
@@ -21,14 +21,13 @@
 
 **Before starting, open `https://app.moovmii.com` in a browser on your Wi-Fi.** If the page does not load on your network, stop and tell us.
 
-## 2. Which App File to Use
+## 2. The App File
 
 | File | Use For |
 |---|---|
-| `app-arm64-v8a-debug.apk` | 64-bit ARM tablets |
-| `app-armeabi-v7a-debug.apk` | 32-bit ARM tablets (also runs on 64-bit) |
+| `app-armeabi-v7a-debug.apk` | All ARM tablets |
 
-To check: `adb shell getprop ro.product.cpu.abi`. If it prints `arm64-v8a`, use the first file. Otherwise use the second.
+There is one app file. It can also be downloaded from `https://app.moovmii.com/downloads`.
 
 The app needs Android 7.0 or newer.
 
@@ -53,8 +52,6 @@ Use **Method A** (USB) or **Method B** (QR code). Please tell us which you used.
    adb shell am start -n com.moovmii.kiosk/.MainActivity
    adb reboot
    ```
-   (Use the arm64 file name if that is the file you chose.)
-
 Expected result of the second command: `Success: Device owner set to package ...`
 
 If it fails:

@@ -1,4 +1,4 @@
-# moovmii — 工厂样机测试（应用版本 1.1）
+# moovmii — 工厂样机测试（应用版本 1.3）
 
 **目的：** 在一台样机上安装 moovmii 应用，确认设备开机后直接进入并只运行 moovmii，并完成一次完整的设置流程。请填写第 6 节的检查表，并附照片或短视频发回给我们。
 
@@ -13,7 +13,7 @@
 | 项目 | 说明 |
 |---|---|
 | 1 台样机平板 | **已恢复出厂设置，未添加 Google 账号或任何其他账号。** |
-| moovmii 应用文件（APK） | 共提供两个文件，第 2 节说明如何选择。 |
+| moovmii 应用文件（APK） | 仅提供一个文件：`app-armeabi-v7a-debug.apk`，见第 2 节。 |
 | 装有 `adb` 的电脑和 USB 数据线 | 仅方法 A 需要。 |
 | 可上网的 WiFi | WPA/WPA2 密码网络或开放网络。不支持需要网页登录的网络（酒店式）和企业 802.1x 网络。 |
 | 一部带浏览器的手机 | 任何手机均可，必须能打开 `https://app.moovmii.com`。 |
@@ -21,14 +21,13 @@
 
 **开始之前，请先在贵司 WiFi 下用浏览器打开 `https://app.moovmii.com`。** 如果页面无法打开，请停止测试并告知我们。
 
-## 2. 选择应用文件
+## 2. 应用文件
 
 | 文件 | 适用于 |
 |---|---|
-| `app-arm64-v8a-debug.apk` | 64 位 ARM 平板 |
-| `app-armeabi-v7a-debug.apk` | 32 位 ARM 平板（64 位也可运行） |
+| `app-armeabi-v7a-debug.apk` | 所有 ARM 平板 |
 
-查看方法：`adb shell getprop ro.product.cpu.abi`。如果输出 `arm64-v8a`，使用第一个文件；否则使用第二个文件。
+只有一个应用文件，也可从 `https://app.moovmii.com/downloads` 下载。
 
 应用要求 Android 7.0 或更高版本。
 
@@ -53,8 +52,6 @@
    adb shell am start -n com.moovmii.kiosk/.MainActivity
    adb reboot
    ```
-   （如果选择的是 arm64 文件，请使用对应的文件名。）
-
 第二条命令的预期结果：`Success: Device owner set to package ...`
 
 如果失败：

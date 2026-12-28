@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import { lineIcons } from "@/components/TrackCard";
 import { pathRouteColors } from "@shared/stopMetadata";
 import alertTriangle from "@assets/tiles/alert-triangle.svg";
+import { ferryIconFor } from "@/lib/railAdapters";
 
 export const font = "Helvetica, Arial, sans-serif";
 export const CARD_FILL = "#2d2c31";
@@ -54,7 +55,7 @@ export function AlertMark({ size, x, y }: { size: number; x?: number; y?: number
 // With `onAlert`, a badge that carries the alert mark is tappable; small badges
 // get a larger invisible touch area.
 export function Bullet({ line, x, y, size, alert, bus, onAlert }: { line: string; x: number; y: number; size: number; alert?: boolean; bus?: boolean; onAlert?: (line: string) => void }) {
-  const icon = lineIcons[line];
+  const icon = line.startsWith("FERRY-") ? ferryIconFor(line) : lineIcons[line];
   const box: CSSProperties = { position: "absolute", left: x, top: y, width: size, height: size };
   const code = (line.split("_").pop() ?? line).replace(/^(PATH|FERRY|NJT|NJB|LIRR|MNR)-/, "").replace(/-?SBS|\+/g, "").slice(0, 4);
   // Covers the alert mark, which hangs off the bottom right corner.

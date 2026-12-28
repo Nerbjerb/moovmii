@@ -17,6 +17,7 @@ export type SaveConfig = { stop: string; direction: string; line: string };
 export type SuggestedPlatform = {
   key: string;
   station: string;
+  stopValue?: string; // what to save as the stop when it is not the station name (ferry stop id)
   direction: "Uptown" | "Downtown";
   directionLabel: string;
   lines: string[];

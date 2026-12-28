@@ -13,13 +13,13 @@ import java.net.URL
 import kotlin.concurrent.thread
 
 /**
- * Self-update: downloads a newer build of this app from its GitHub release and
- * installs it over the running one.
+ * Self-update: downloads the latest build of this app through the moovmii
+ * server and installs it over the running one.
  *
  * The web app decides when (it knows the latest version and sends
- * moovmii-shell://update?tag=...&versionCode=...). The download is done here,
- * from GitHub directly, because Android 7's own certificate store cannot reach
- * every host the bundled browser engine can.
+ * moovmii-shell://update?tag=...&versionCode=...). The download goes through
+ * app.moovmii.com, not github.com: Android 7's own certificate store does not
+ * trust GitHub's certificate.
  *
  * Device Owner tablets install silently. Others get Android's confirm prompt.
  * Android only accepts an update signed with the same key as the installed app.
@@ -46,7 +46,8 @@ class Updater(private val context: Context, private val onProgress: (String?) ->
         thread(name = "moovmii-update") {
             var apk: File? = null
             try {
-                val url = "${BuildConfig.UPDATE_BASE_URL}/$tag/app-$abi-${BuildConfig.BUILD_TYPE}.apk"
+                // Always the latest release; the version check below rejects anything not newer.
+                val url = "${BuildConfig.UPDATE_BASE_URL}/app-$abi-${BuildConfig.BUILD_TYPE}.apk"
                 Log.i(TAG, "downloading $url")
                 apk = download(url)
                 // Refuse anything that is not a newer build of this app.

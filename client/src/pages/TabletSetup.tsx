@@ -4,44 +4,57 @@
 // "pick a line / route / borough" beside "pick a stop" instead of on separate
 // screens. Typing uses the on-screen keyboard. The result is stored on the
 // tablet and then sent to the server (no account needed).
+import { useKioskScale } from "@/lib/kioskScale";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { ArrowLeft, Check, Plus, Search, X } from "lucide-react";
+import { ArrowLeft, Car, Check, Home, Plus, Search, X } from "lucide-react";
 import {
   MODES, CONFIG_MODES, BESPOKE, BUS_BOROUGHS, CB_BOROUGHS, CB_BOUNDS, LOCATION_OPTIONS, ADAPTERS,
-  BusBadge, cbDist, titleCase, type BusPick, type BusRoute, type BusDir, type ModeAdapter, type RouteMeta,
+  BusBadge, NjbBadge, cbDist, titleCase, tileGroup, firstPhase, driveItem,
+  type BusPick, type BusRoute, type BusDir, type ModeAdapter, type RouteMeta, type NjbRoute, type NjbDir, type NjbPick, type DrivePlace,
 } from "@/pages/Setup";
+import { getDrivingLocations, saveDrivingLocations } from "@/lib/drivingLocations";
 import { DisplayItemsView, type DisplayDraft } from "@/pages/DisplayItems";
 import OnScreenKeyboard from "@/components/OnScreenKeyboard";
 import { getDeviceId } from "@/lib/deviceId";
 import { getOnboardingProfile, saveOnboardingProfile } from "@/lib/onboarding";
-import { TILE_SIZES_KEY, CLOCK_SIZE_KEY, HIDDEN_TILES_KEY, saveSetupToServer } from "@/lib/deviceConfigSync";
+import { TILE_SIZES_KEY, CLOCK_SIZE_KEY, HIDDEN_TILES_KEY, saveSetupToServer, pushLocalConfig } from "@/lib/deviceConfigSync";
+import { getTiles } from "@/lib/localStorageDB";
+import { MAX_ITEMS } from "@shared/tileLayout";
 import { itemKey, type Item } from "@/lib/displayItems";
 import { searchDocks } from "@/lib/citibikeSearch";
 import { queryClient } from "@/lib/queryClient";
-import { getSameColorLines } from "@shared/stopMetadata";
 import type { SuggestedPlatform } from "@/lib/subwaySuggest";
 import type { CitibikeStation, CitibikeSlot } from "@/components/CitibikeDockRow";
 
 const font = { fontFamily: "Helvetica, Arial, sans-serif" } as const;
 const ROW = "#1c1c1f";
-const scaleMap: Record<string, number> = { "800x480": 1, "1024x600": 1.25, "1280x800": 1.6, "1920x1080": 2.25 };
+
 
 type Step = "location" | "address" | "modes" | "config" | "arrange" | "done";
 type Phase = "suggest" | "pick";
 type Nav = { step: Step; modeStep: number; phase: Phase };
-type Typing = null | "other" | "bus" | "citi";
+type Typing = null | "other" | "bus" | "citi" | "njb" | "driveFrom";
 
-// Same-color subway lines share one tile at a platform; a PATH route is its own.
-const groupOf = (line: string) => (line.startsWith("PATH-") ? line : getSameColorLines(line).slice().sort().join(","));
+// Same-color subway lines share one tile at a platform, as do the ferry routes at a landing.
+const groupOf = tileGroup;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many} selected`;
 
 export default function TabletSetup() {
+  return <TabletSetupFlow />;
+}
+// "Add" on Tile Sizes & Order: the same screens for one mode, adding what is
+// picked to the items already on the display.
+export function TabletAddItem() {
+  return <TabletSetupFlow add />;
+}
+
+function TabletSetupFlow({ add }: { add?: boolean }) {
   const [, setLocation] = useLocation();
-  const [kioskScale] = useState(() => scaleMap[localStorage.getItem("kioskResolution") || "800x480"] || 1);
+  const kioskScale = useKioskScale();
   const saved = useMemo(() => getOnboardingProfile(), []);
 
-  const [step, setStep] = useState<Step>("location");
+  const [step, setStep] = useState<Step>(add ? "modes" : "location");
   const [modeStep, setModeStep] = useState(0);
   const [phase, setPhase] = useState<Phase>("suggest");
   const [typing, setTyping] = useState<Typing>(null);
@@ -52,7 +65,7 @@ export default function TabletSetup() {
   const [address, setAddress] = useState(saved.address ?? "");
   const [coords, setCoords] = useState<{ lat: number; lon: number } | null>(saved.lat != null && saved.lon != null ? { lat: saved.lat, lon: saved.lon } : null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
-  const [modes, setModes] = useState<string[]>(saved.modes ?? []);
+  const [modes, setModes] = useState<string[]>(add ? [] : saved.modes ?? []);
 
   // Subway and PATH: suggested cards, plus platforms picked by line.
   const [suggestSel, setSuggestSel] = useState<Record<string, SuggestedPlatform>>({});
@@ -72,6 +85,20 @@ export default function TabletSetup() {
   const [busDirs, setBusDirs] = useState<BusDir[] | null>(null);
   const [busDirIdx, setBusDirIdx] = useState(0);
   const [busFilter, setBusFilter] = useState("");
+  // NJ Transit bus
+  const [njbRoutes, setNjbRoutes] = useState<NjbRoute[] | null>(null);
+  const [njbFilter, setNjbFilter] = useState("");
+  const [njbRoute, setNjbRoute] = useState<NjbRoute | null>(null);
+  const [njbDirs, setNjbDirs] = useState<NjbDir[] | null>(null);
+  const [njbDirIdx, setNjbDirIdx] = useState(0);
+  const [njbSel, setNjbSel] = useState<Record<string, NjbPick>>({});
+  // Driving: places to drive to from the setup address (or a typed start)
+  const [driveFrom, setDriveFrom] = useState("");
+  const [drivePlaces, setDrivePlaces] = useState<DrivePlace[]>(() => (add ? getDrivingLocations().filter((pl) => pl.address !== (saved.address ?? "")) : []));
+  const [driveSel, setDriveSel] = useState<string[]>([]);
+  const [placeName, setPlaceName] = useState("");
+  const [placeAddress, setPlaceAddress] = useState("");
+  const [placeField, setPlaceField] = useState<"name" | "address">("name");
   // Arrange: what the list looked like when last left, and the items it was offered.
   const [draft, setDraft] = useState<DisplayDraft | null>(null);
   const offered = useRef(new Set<string>());
@@ -91,10 +118,10 @@ export default function TabletSetup() {
   const stack = useRef<Nav[]>([]);
   const apply = (n: Nav) => { setStep(n.step); setModeStep(n.modeStep); setPhase(n.phase); setTyping(null); };
   const go = (n: Partial<Nav>) => { stack.current.push(nav); apply({ ...nav, ...n }); };
-  const back = () => { const p = stack.current.pop(); if (p) apply(p); else setLocation("/pair-device"); };
-  const startMode = (index: number, c: { lat: number; lon: number } | null) => {
-    setCurLine(null); setBusRoute(null); setBusFilter(""); setCbSearch("");
-    go({ step: "config", modeStep: index, phase: c ? "suggest" : "pick" });
+  const back = () => { const p = stack.current.pop(); if (p) apply(p); else setLocation(add ? "/display-items" : "/pair-device"); };
+  const startMode = (index: number, c: { lat: number; lon: number } | null, mode = activeModes[index]) => {
+    setCurLine(null); setBusRoute(null); setBusFilter(""); setCbSearch(""); setNjbRoute(null); setNjbFilter("");
+    go({ step: "config", modeStep: index, phase: firstPhase(mode, !!c) === "suggest" ? "suggest" : "pick" });
   };
 
   // ---- data ----
@@ -135,6 +162,45 @@ export default function TabletSetup() {
       .then((d) => setBusDirs(Array.isArray(d.directions) ? d.directions : [])).catch(() => setBusDirs([]));
   }, [busRoute]);
 
+  useEffect(() => {
+    if (!inConfig || activeMode !== "njtbus" || njbRoutes !== null) return;
+    fetch("/api/njtbus/routes").then((r) => (r.ok ? r.json() : [])).then((d) => setNjbRoutes(Array.isArray(d) ? d : [])).catch(() => setNjbRoutes([]));
+  }, [inConfig, activeMode, njbRoutes]);
+  useEffect(() => {
+    if (!njbRoute) return;
+    setNjbDirs(null);
+    fetch(`/api/njtbus/directions?route=${encodeURIComponent(njbRoute.route)}`).then((r) => (r.ok ? r.json() : { directions: [] }))
+      .then((d) => setNjbDirs(Array.isArray(d.directions) ? d.directions : [])).catch(() => setNjbDirs([]));
+  }, [njbRoute]);
+  const njbKey = (b: NjbPick) => `${b.route}|${b.stop}`;
+  const njbToggle = (b: NjbPick) => setNjbSel((prev) => { const next = { ...prev }; if (next[njbKey(b)]) delete next[njbKey(b)]; else next[njbKey(b)] = b; return next; });
+  const driveStart = { name: locationType === "Other" ? (otherLabel || "Start") : (locationType || "Start"), address: address.trim() || driveFrom.trim() };
+  const driveItems = (): Item[] => (modes.includes("driving") && driveStart.address ? drivePlaces.filter((pl) => driveSel.includes(pl.id)).map((pl) => driveItem(driveStart, pl)) : []);
+  // Address suggestions for whichever driving field is being typed.
+  const driveQuery = typing === "driveFrom" ? driveFrom : inConfig && activeMode === "driving" && phase === "pick" && placeField === "address" ? placeAddress : "";
+  const [driveSuggest, setDriveSuggest] = useState<string[]>([]);
+  const drivePicked = useRef("");
+  useEffect(() => {
+    if (driveQuery.trim().length < 3 || driveQuery === drivePicked.current) { setDriveSuggest([]); return; }
+    const t = setTimeout(async () => {
+      try {
+        const r = await fetch(`/api/driving/autocomplete?input=${encodeURIComponent(driveQuery)}`);
+        const j = await r.json();
+        const list = Array.isArray(j) ? j : (j?.predictions ?? []);
+        setDriveSuggest(list.slice(0, 4).map((p: any) => (typeof p === "string" ? p : p?.description ?? p?.label ?? "")).filter((x: string) => !!x));
+      } catch { setDriveSuggest([]); }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [driveQuery]);
+  const savePlace = () => {
+    if (!placeAddress.trim()) return;
+    const pl: DrivePlace = { id: `loc-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name: placeName.trim() || placeAddress.split(",")[0], address: placeAddress.trim() };
+    setDrivePlaces((x) => [...x, pl]);
+    setDriveSel((x) => [...x, pl.id]);
+    setPlaceName(""); setPlaceAddress(""); setPlaceField("name");
+    back();
+  };
+
   const busKey = (b: BusPick) => `${b.routeId}|${b.stopId}`;
   const busToggle = (b: BusPick) => setBusSel((prev) => { const next = { ...prev }; if (next[busKey(b)]) delete next[busKey(b)]; else next[busKey(b)] = b; return next; });
   const cbNearby = useMemo<CitibikeStation[]>(() => {
@@ -152,7 +218,7 @@ export default function TabletSetup() {
   // A platform (station + direction) for the line being browsed: chosen either
   // here or as a suggested card.
   const cardFor = (stop: string, dir: string, line: string) =>
-    Object.values(suggestSel).find((c) => c.station === stop && c.direction === dir && c.lines.some((l) => groupOf(l) === groupOf(line)));
+    Object.values(suggestSel).find((c) => (c.stopValue ?? c.station) === stop && c.direction === dir && c.lines.some((l) => groupOf(l) === groupOf(line)));
   const platformOn = (stop: string, dir: string, line: string) => !!picks[`${stop}|${dir}|${groupOf(line)}`] || !!cardFor(stop, dir, line);
   const togglePlatform = (stop: string, dir: string, line: string) => {
     const k = `${stop}|${dir}|${groupOf(line)}`;
@@ -167,7 +233,7 @@ export default function TabletSetup() {
     const seen = new Set<string>();
     const out: Item[] = [];
     const add = (t: Item) => { if (!seen.has(itemKey(t))) { seen.add(itemKey(t)); out.push(t); } };
-    for (const card of Object.values(suggestSel)) for (const line of card.lines) add({ line, stop: card.station, direction: card.direction });
+    for (const card of Object.values(suggestSel)) for (const line of card.lines) add({ line, stop: card.stopValue ?? card.station, direction: card.direction });
     for (const p of Object.values(picks)) add(p);
     return out;
   };
@@ -184,9 +250,11 @@ export default function TabletSetup() {
   const buildItems = (): Item[] => [
     ...railItems(),
     ...Object.values(busSel).map((b) => ({ line: b.routeId, stop: b.stopId, direction: "Uptown" })),
+    ...Object.values(njbSel).map((b) => ({ line: `NJB-${b.route}`, stop: b.stop, direction: b.name })),
+    ...driveItems(),
     ...cbSlots.map((d) => ({ line: "CITIBIKE", stop: JSON.stringify({ id: d.id, name: d.name }), direction: "citibike" })),
   ];
-  const railCount = (path: boolean) => railItems().filter((t) => t.line.startsWith("PATH-") === path).length;
+  const railCount = () => railItems().filter((t) => adapter.owns(t.line)).length;
 
   const goArrange = () => {
     const fresh = buildItems();
@@ -214,7 +282,31 @@ export default function TabletSetup() {
     setBusy(false);
     if (activeModes.length === 0) goArrange(); else startMode(0, c);
   };
-  const advanceMode = () => { if (modeStep < activeModes.length - 1) startMode(modeStep + 1, coords); else goArrange(); };
+  // Add mode: put what was picked after the items already on the display.
+  const commitAdd = () => {
+    const id = getDeviceId();
+    const have: Item[] = getTiles(id).map((t) => ({ line: t.line, stop: t.stop, direction: t.direction }));
+    const keys = new Set(have.map(itemKey));
+    const fresh = buildItems().filter((t) => !keys.has(itemKey(t))).slice(0, Math.max(0, MAX_ITEMS - have.length));
+    localStorage.setItem(`kiosk_tiles_${id}`, JSON.stringify([...have, ...fresh].map((t, i) => ({ id: `t${i}`, position: i, ...t }))));
+    let favs: any[] = [];
+    try { favs = JSON.parse(localStorage.getItem(`kiosk_favorites_${id}`) || "[]"); } catch {}
+    const favKeys = new Set(favs.map((f) => `${f.line}|${f.stop}|${f.direction}`));
+    const moreFavs = buildFavorites().filter((f) => !favKeys.has(itemKey(f))).map((f, i) => ({ id: `${id}-fav-${Date.now()}-${i}`, kioskId: id, ...f }));
+    if (moreFavs.length) localStorage.setItem(`kiosk_favorites_${id}`, JSON.stringify([...favs, ...moreFavs]));
+    keepDrivePlaces(id);
+    pushLocalConfig();
+    queryClient.invalidateQueries();
+    setLocation("/display-items");
+  };
+  // Places typed on the driving step are kept for later drives.
+  const keepDrivePlaces = (id: string) => {
+    if (!drivePlaces.length || !driveStart.address) return;
+    const have = getDrivingLocations(id);
+    const more = [{ id: "loc-start", name: driveStart.name, address: driveStart.address }, ...drivePlaces].filter((pl) => !have.some((h) => h.address === pl.address));
+    if (more.length) saveDrivingLocations([...have, ...more], id);
+  };
+  const advanceMode = () => { if (add) commitAdd(); else if (modeStep < activeModes.length - 1) startMode(modeStep + 1, coords); else goArrange(); };
 
   // Store the result on the tablet (the display reads it from there), then give
   // the server a copy. The display starts either way.
@@ -228,6 +320,7 @@ export default function TabletSetup() {
     localStorage.setItem(TILE_SIZES_KEY, JSON.stringify(d.sizes));
     localStorage.setItem(CLOCK_SIZE_KEY, String(d.clockSize));
     localStorage.setItem(HIDDEN_TILES_KEY, JSON.stringify(d.hiddenKeys));
+    keepDrivePlaces(id);
     localStorage.setItem(`onboarding_profile_${id}`, JSON.stringify({}));
     saveOnboardingProfile({
       locationType, ...(locationType === "Other" && otherLabel ? { otherLabel } : {}), ...(address.trim() ? { address } : {}),
@@ -300,34 +393,35 @@ export default function TabletSetup() {
       </>
     );
   } else if (step === "modes") {
-    head = { title: `What do you use from your ${locWord}?`, sub: "Select all that apply", stepNo: 3 };
-    foot = { note: `${modes.length} selected`, next: enterConfig, off: modes.length === 0 || busy };
+    head = add ? { title: "What do you want to add?", sub: "Pick one. What you choose is added after the items already on the display." } : { title: `What do you use from your ${locWord}?`, sub: "Select all that apply", stepNo: 3 };
+    foot = add ? null : { note: `${modes.length} selected`, next: enterConfig, off: modes.length === 0 || busy };
     body = (
       <div style={{ flex: 1, display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gridTemplateRows: "repeat(3, minmax(0, 1fr))", gap: 9 }}>
         {MODES.map((m) => {
-          const on = modes.includes(m.id);
+          const on = modes.includes(m.id) && !m.soon;
           return (
-            <Card key={m.id} on={on} onClick={() => setModes((x) => (x.includes(m.id) ? x.filter((i) => i !== m.id) : [...x, m.id]))} testId={`mode-${m.id}`} style={{ gap: 9, padding: "0 10px" }}>
+            <Card key={m.id} on={on && !add} onClick={() => { if (m.soon) return; if (add) { setModes([m.id]); startMode(0, coords, m.id); } else setModes((x) => (x.includes(m.id) ? x.filter((i) => i !== m.id) : [...x, m.id])); }} testId={`mode-${m.id}`} style={{ gap: 9, padding: "0 10px", opacity: m.soon ? 0.45 : 1, cursor: m.soon ? "default" : "pointer" }}>
               <span style={{ width: 34, display: "flex", justifyContent: "center", flexShrink: 0 }}>
                 {m.img ? <img src={m.img} alt="" style={{ maxHeight: 26, maxWidth: 34, objectFit: "contain" }} /> : m.Icon ? <m.Icon style={{ width: 26, height: 26 }} /> : null}
               </span>
               <span style={{ fontSize: 15, fontWeight: 700, flex: 1, textAlign: "left", lineHeight: 1.2 }}>{m.label}</span>
-              {on && <Check style={{ width: 20, height: 20, flexShrink: 0 }} />}
+              {m.soon ? <span style={{ fontSize: 11, fontWeight: 700, color: "#ccc", border: "1px solid #666", borderRadius: 9, padding: "1px 7px", flexShrink: 0 }}>Soon</span> : on && <Check style={{ width: 20, height: 20, flexShrink: 0 }} />}
             </Card>
           );
         })}
       </div>
     );
   } else if (inConfig && !BESPOKE.includes(activeMode)) {
-    const n = railCount(activeMode === "path");
-    foot = { note: plural(n, "platform"), next: advanceMode };
+    const n = railCount();
+    const noun = adapter.noun ?? "platform";
+    foot = { note: plural(n, noun), next: advanceMode };
     if (phase === "suggest") {
-      head = { title: adapter.title, sub: "We recommend these platforms based on your address", stepNo: modeStepNo };
-      foot.extra = addOther("Add other platforms");
+      head = { title: adapter.title, sub: `We recommend these ${noun}s based on your address`, stepNo: modeStepNo };
+      foot.extra = addOther(`Add other ${noun}s`);
       body = (
         <>
           <Grid2>
-            {nearby.length === 0 && <Dim>No platforms found near your address. Use “Add other platforms”.</Dim>}
+            {nearby.length === 0 && <Dim>No {noun}s found near your address. Use “Add other {noun}s”.</Dim>}
             {nearby.map((p) => {
               const on = !!suggestSel[p.key];
               return (
@@ -336,7 +430,7 @@ export default function TabletSetup() {
                     <div style={{ fontSize: 16, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.station}</div>
                     <div style={{ fontSize: 12, color: "#a8a8a8", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.directionLabel}</div>
                   </div>
-                  <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>{p.lines.map((l) => <RouteMark key={l} meta={adapter.routeMeta(l)} size={26} />)}</div>
+                  <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>{p.lines.map((l) => <RouteMark key={l} meta={adapter.routeMeta(l)} size={26} iconOnly />)}</div>
                   {on && <Check style={{ width: 20, height: 20, flexShrink: 0 }} />}
                 </Card>
               );
@@ -345,7 +439,7 @@ export default function TabletSetup() {
         </>
       );
     } else {
-      head = { title: adapter.title, sub: "Pick a line on the left, then a platform and direction on the right", stepNo: modeStepNo };
+      head = { title: adapter.title, sub: `Pick a ${noun === "landing" ? "route" : "line"} on the left, then a ${noun} and direction on the right`, stepNo: modeStepNo };
       const stations = curLine ? adapter.getRouteStations(curLine) : [];
       const hasAny = (line: string) => buildFavorites().some((f) => groupOf(f.line) === groupOf(line));
       body = (
@@ -355,25 +449,26 @@ export default function TabletSetup() {
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignContent: "flex-start", padding: 4 }}>
                 {adapter.routes.map((r) => (
                   <button key={r.id} onClick={() => setCurLine(r.id)} aria-pressed={curLine === r.id} aria-label={r.label} data-testid={`line-${r.id}`}
-                    style={{ border: "none", background: "none", padding: 0, cursor: "pointer", borderRadius: r.icon ? "50%" : 10, boxShadow: curLine === r.id ? `0 0 0 3px ${ROW}, 0 0 0 5px #fff` : "none", opacity: curLine === r.id || hasAny(r.id) ? 1 : 0.5, display: "flex" }}>
+                    style={{ border: "none", background: "none", padding: 0, cursor: "pointer", borderRadius: r.icon && !r.named ? "50%" : 10, boxShadow: curLine === r.id ? `0 0 0 3px ${ROW}, 0 0 0 5px #fff` : "none", opacity: curLine === r.id || hasAny(r.id) ? 1 : 0.5, display: "flex" }}>
                     <RouteMark meta={r} size={40} />
                   </button>
                 ))}
               </div>
             </Panel>
             <Panel>
-              {!curLine ? <Dim>Tap a line to see its platforms.</Dim> : (
+              {!curLine ? <Dim>Tap a {noun === "landing" ? "route" : "line"} to see its {noun}s.</Dim> : (
                 <>
-                  <Caption>Platforms on <RouteMark meta={adapter.routeMeta(curLine)} size={18} /></Caption>
+                  <Caption>{noun}s on <RouteMark meta={adapter.routeMeta(curLine)} size={18} /></Caption>
                   <ScrollList testId="station-list">
                     {stations.map((st) => {
                       const dirs = adapter.getStopDirections(st.stopId);
-                      const any = dirs.some((d) => platformOn(st.name, d, curLine));
+                      const sv = adapter.stopValue?.(st) ?? st.name; // what gets saved as the stop
+                      const any = dirs.some((d) => platformOn(sv, d, curLine));
                       return (
                         <div key={st.stopId} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 6px 0 8px", borderRadius: 10, backgroundColor: any ? "#2a2a2e" : "transparent", flexShrink: 0 }}>
                           <span style={{ width: 10, height: 10, borderRadius: "50%", backgroundColor: adapter.routeColor(curLine), flexShrink: 0 }} />
                           <span style={{ fontSize: 15, fontWeight: any ? 700 : 400, color: any ? "#fff" : "#d0d0d0", flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{st.name}</span>
-                          {dirs.map((d) => <Pill key={d} on={platformOn(st.name, d, curLine)} label={adapter.dirLabelFor(d, curLine)} onClick={() => togglePlatform(st.name, d, curLine)} testId={`platform-${st.stopId}-${d}`} />)}
+                          {dirs.map((d) => <Pill key={d} on={platformOn(sv, d, curLine)} label={adapter.dirLabelFor(d, curLine)} onClick={() => togglePlatform(sv, d, curLine)} testId={`platform-${st.stopId}-${d}`} maxWidth={170} />)}
                         </div>
                       );
                     })}
@@ -454,6 +549,115 @@ export default function TabletSetup() {
         </TypeOverlay>
       );
     }
+  } else if (inConfig && activeMode === "njtbus") {
+    foot = { note: plural(Object.keys(njbSel).length, "stop"), next: advanceMode };
+    head = { title: "NJ Transit Bus Setup", sub: "Find a route on the left, then pick a direction and stop on the right", stepNo: modeStepNo };
+    const q = njbFilter.trim().toLowerCase();
+    const routes = (njbRoutes ?? []).filter((r) => !q || r.route.toLowerCase().includes(q) || r.description.toLowerCase().includes(q)).slice(0, 80);
+    const routeRow = (r: NjbRoute, after?: () => void) => (
+      <Line1 key={r.route} on={njbRoute?.route === r.route} onClick={() => { setNjbRoute(r); setNjbDirIdx(0); after?.(); }} testId={`njb-route-${r.route}`}>
+        <NjbBadge name={r.route} /><span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{titleCase(r.description || r.route)}</span>
+      </Line1>
+    );
+    const routeList = njbRoutes === null ? <Dim>Loading routes…</Dim> : njbRoutes.length === 0 ? <Dim>NJ Transit routes could not be loaded. Try again in a moment.</Dim> : routes.length === 0 ? <Dim>No routes match.</Dim> : null;
+    body = (
+      <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: "330px minmax(0, 1fr)", gap: 12 }}>
+        <Panel>
+          <FieldBox value={njbFilter} placeholder="Route number or name" onOpen={() => setTyping("njb")} onClear={() => setNjbFilter("")} height={40} testId="field-njb-route" />
+          <ScrollList testId="njb-route-list">{routeList ?? routes.map((r) => routeRow(r))}</ScrollList>
+        </Panel>
+        <Panel>
+          {!njbRoute ? <Dim>Pick a route to see its stops.</Dim> : njbDirs === null ? <Dim>Loading stops…</Dim> : njbDirs.length === 0 ? <Dim>No stops found for this route.</Dim> : (
+            <>
+              <Caption>Stops on <NjbBadge name={njbRoute.route} /></Caption>
+              <div style={{ display: "flex", gap: 6, flexShrink: 0, flexWrap: "wrap" }}>
+                {njbDirs.map((d, i) => <Pill key={d.direction} on={njbDirIdx === i} label={titleCase(d.direction)} onClick={() => setNjbDirIdx(i)} testId={`njb-dir-${i}`} maxWidth={200} />)}
+              </div>
+              <ScrollList testId="njb-stop-list">
+                {(njbDirs[njbDirIdx]?.stops ?? []).map((st) => {
+                  const pick: NjbPick = { route: njbRoute.route, stop: st.stop, name: st.name };
+                  return <Line1 key={st.stop} on={!!njbSel[njbKey(pick)]} check onClick={() => njbToggle(pick)} testId={`njb-stop-${st.stop}`}>{titleCase(st.name)}</Line1>;
+                })}
+              </ScrollList>
+            </>
+          )}
+        </Panel>
+      </div>
+    );
+    if (typing === "njb") overlay = (
+      <TypeOverlay value={njbFilter} onChange={setNjbFilter} placeholder="Route number or name" onDone={() => setTyping(null)}>
+        {routeList ?? routes.slice(0, 40).map((r) => routeRow(r, () => setTyping(null)))}
+      </TypeOverlay>
+    );
+  } else if (inConfig && activeMode === "driving") {
+    if (phase === "suggest") {
+      const n = driveItems().length;
+      head = { title: "Driving Setup", sub: "Each place you pick becomes one drive time on the display", stepNo: modeStepNo };
+      foot = { note: `${n} ${n === 1 ? "drive" : "drives"} selected`, next: advanceMode, extra: <GhostButton onClick={() => { setPlaceField("name"); go({ phase: "pick" }); }} testId="button-drive-add-place"><Plus style={{ width: 17, height: 17 }} />Add a place</GhostButton> };
+      body = (
+        <div style={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: "300px minmax(0, 1fr)", gap: 12 }}>
+          <Panel>
+            <Caption>From</Caption>
+            {address.trim() ? (
+              <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 6px" }} data-testid="drive-start">
+                <Home style={{ width: 22, height: 22, flexShrink: 0 }} />
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 16, fontWeight: 700 }}>{driveStart.name}</div>
+                  <div style={{ fontSize: 12, color: "#a8a8a8", lineHeight: 1.35 }}>{address}</div>
+                </div>
+              </div>
+            ) : (
+              <>
+                <FieldBox value={driveFrom} placeholder="Starting address" onOpen={() => setTyping("driveFrom")} onClear={() => setDriveFrom("")} height={42} testId="field-drive-from" />
+                <div style={{ fontSize: 12, color: "#a8a8a8", padding: "0 4px", lineHeight: 1.4 }}>No address was entered earlier, so type where your drives start.</div>
+              </>
+            )}
+          </Panel>
+          <Panel>
+            <Caption>To</Caption>
+            <ScrollList testId="drive-place-list">
+              {drivePlaces.length === 0 && <Dim>Use “Add a place” for somewhere you drive to: work, school, the gym.</Dim>}
+              {drivePlaces.map((pl) => {
+                const on = driveSel.includes(pl.id);
+                return (
+                  <Line1 key={pl.id} on={on} check onClick={() => setDriveSel((x) => (on ? x.filter((i) => i !== pl.id) : [...x, pl.id]))} height={48} testId={`drive-place-${pl.name}`}>
+                    <Car style={{ width: 20, height: 20, flexShrink: 0 }} />
+                    <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{pl.name}<span style={{ color: "#a8a8a8", fontWeight: 400, fontSize: 12, marginLeft: 8 }}>{pl.address}</span></span>
+                  </Line1>
+                );
+              })}
+            </ScrollList>
+          </Panel>
+        </div>
+      );
+      if (typing === "driveFrom") overlay = (
+        <TypeOverlay value={driveFrom} onChange={setDriveFrom} placeholder="Starting address" onDone={() => setTyping(null)}>
+          {driveSuggest.map((x, i) => <Line1 key={i} on={false} onClick={() => { drivePicked.current = x; setDriveFrom(x); setDriveSuggest([]); setTyping(null); }} testId={`drive-from-suggestion-${i}`}>{x}</Line1>)}
+        </TypeOverlay>
+      );
+    } else {
+      head = { title: "Add a place you drive to", sub: "Give it a short name, then its address", stepNo: modeStepNo };
+      const isName = placeField === "name";
+      body = (
+        <>
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexShrink: 0 }}>
+            <div style={{ flex: "0 0 230px", display: "flex" }}><FieldBox inRow value={placeName} placeholder="Name (Work, School…)" active={isName} onOpen={() => setPlaceField("name")} onClear={() => setPlaceName("")} testId="field-place-name" /></div>
+            <FieldBox inRow value={placeAddress} placeholder="Address" active={!isName} onOpen={() => setPlaceField("address")} onClear={() => setPlaceAddress("")} testId="field-place-address" />
+            <NextButton label="Save" disabled={!placeAddress.trim()} onClick={savePlace} testId="button-save-place" />
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6, marginTop: 8, minHeight: 78, alignContent: "start" }}>
+            {!isName && driveSuggest.map((x, i) => (
+              <button key={i} onClick={() => { drivePicked.current = x; setPlaceAddress(x); setDriveSuggest([]); }} data-testid={`place-suggestion-${i}`}
+                style={{ ...font, height: 36, borderRadius: 10, backgroundColor: "#2D2C31", border: "none", color: "#fff", padding: "0 12px", fontSize: 14, textAlign: "left", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", cursor: "pointer" }}>{x}</button>
+            ))}
+            {(isName || driveSuggest.length === 0) && <div style={{ gridColumn: "1 / -1", fontSize: 13, color: "#a8a8a8", padding: "4px 2px" }}>{isName ? "Tap the address field when the name is typed." : "Start typing the address, then pick a match."}</div>}
+          </div>
+          <div style={{ marginTop: "auto", paddingBottom: 4 }}>
+            <OnScreenKeyboard value={isName ? placeName : placeAddress} onChange={(v) => (isName ? setPlaceName(v.slice(0, 40)) : setPlaceAddress(v))} accent="#ffffff" />
+          </div>
+        </>
+      );
+    }
   } else if (inConfig && activeMode === "citibike") {
     foot = { note: plural(cbSlots.length, "dock"), next: advanceMode };
     const dockRow = (st: CitibikeStation) => <Line1 key={st.station_id} on={cbHas(st.station_id)} check onClick={() => cbToggle(st)} testId={`dock-${st.station_id}`}>{st.name}</Line1>;
@@ -519,7 +723,7 @@ export default function TabletSetup() {
                 <div style={{ fontSize: 21, fontWeight: 700, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} data-testid="setup-title">{head.title}</div>
                 {head.sub && <div style={{ fontSize: 13, color: "#a8a8a8", marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{head.sub}</div>}
               </div>
-              {head.stepNo && <div style={{ fontSize: 13, color: "#a8a8a8", whiteSpace: "nowrap" }} data-testid="setup-step">Step {head.stepNo}{inConfig ? ` of ${totalSteps}` : ""}</div>}
+              {head.stepNo && !add && <div style={{ fontSize: 13, color: "#a8a8a8", whiteSpace: "nowrap" }} data-testid="setup-step">Step {head.stepNo}{inConfig ? ` of ${totalSteps}` : ""}</div>}
             </div>
           )}
           <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", marginTop: step === "done" ? 0 : 10 }}>{body}</div>
@@ -527,7 +731,7 @@ export default function TabletSetup() {
             <div style={{ display: "flex", alignItems: "center", gap: 12, height: 50, flexShrink: 0, marginTop: 8 }}>
               <div style={{ fontSize: 13, color: "#a8a8a8", flex: 1 }} data-testid="setup-note">{foot.note}</div>
               {foot.extra}
-              <NextButton label={foot.label ?? "Next"} disabled={foot.off} onClick={() => foot?.next?.()} />
+              <NextButton label={foot.label ?? (add && inConfig && !(activeMode === "driving" && phase === "pick") ? "Add" : "Next")} disabled={foot.off || (add && inConfig && buildItems().length === 0)} onClick={() => foot?.next?.()} />
             </div>
           )}
           {overlay}
@@ -595,7 +799,12 @@ function Line1({ on, onClick, children, check, height = 42, testId }: { on: bool
   );
 }
 // A subway bullet, or a colored chip for routes without one (PATH).
-function RouteMark({ meta, size }: { meta: RouteMeta; size: number }) {
+function RouteMark({ meta, size, iconOnly }: { meta: RouteMeta; size: number; iconOnly?: boolean }) {
+  if (meta.icon && meta.named && !iconOnly) return (
+    <span style={{ ...font, display: "inline-flex", alignItems: "center", gap: Math.round(size * 0.22), height: size, padding: `0 ${Math.round(size * 0.25)}px 0 ${Math.round(size * 0.1)}px`, color: "#fff", fontWeight: 700, fontSize: Math.max(11, Math.round(size * 0.36)), whiteSpace: "nowrap", flexShrink: 0, textTransform: "none", letterSpacing: 0 }}>
+      <img src={meta.icon} alt="" style={{ width: Math.round(size * 0.8), height: Math.round(size * 0.8), display: "block" }} />{meta.label}
+    </span>
+  );
   if (meta.icon) return <img src={meta.icon} alt={meta.label} style={{ width: size, height: size, flexShrink: 0, display: "block" }} />;
   return <span style={{ ...font, height: size, minWidth: size, padding: `0 ${Math.round(size * 0.3)}px`, boxSizing: "border-box", borderRadius: Math.min(8, size / 3), backgroundColor: meta.color, color: "#fff", fontWeight: 700, fontSize: Math.max(10, Math.round(size * 0.34)), display: "inline-flex", alignItems: "center", justifyContent: "center", whiteSpace: "nowrap", flexShrink: 0 }}>{meta.label}</span>;
 }

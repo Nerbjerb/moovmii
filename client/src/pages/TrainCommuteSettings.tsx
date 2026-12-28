@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useKioskScale } from "@/lib/kioskScale";
 import { useLocation } from "wouter";
 import { ArrowLeft, Info, Home } from "lucide-react";
 
@@ -7,8 +8,7 @@ const COMMUTE_TIMES = [0, 5, 10, 15, 20, 30];
 
 export default function TrainCommuteSettings() {
   const [, setLocation] = useLocation();
-  const scaleMap: Record<string, number> = { "800x480": 1, "1024x600": 1.25, "1280x800": 1.6, "1920x1080": 2.25 };
-  const [kioskScale] = useState(() => scaleMap[localStorage.getItem("kioskResolution") || "800x480"] || 1);
+  const kioskScale = useKioskScale();
   const [showTooltip, setShowTooltip] = useState(false);
 
   const initialTime = (): number => {

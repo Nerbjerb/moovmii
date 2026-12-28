@@ -1,6 +1,6 @@
 // Escape hatch for a display that is scaled wrong: press and hold the clock for
-// five seconds to drop the saved screen resolution and reload at the default
-// size, where the whole screen (and the gear) is always in view.
+// five seconds to drop the saved screen resolution and reload on Automatic
+// sizing, where the whole screen (and the gear) is always in view.
 import { useRef } from "react";
 
 const HOLD_MS = 5000;

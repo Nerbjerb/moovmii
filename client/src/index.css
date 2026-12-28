@@ -320,6 +320,30 @@
   -webkit-tap-highlight-color: transparent !important;
 }
 
+/* The 800x480 kiosk canvas is scaled to fit the window (lib/kioskScale.ts).
+   Its frame is exactly one screen and never scrolls; lists inside the canvas
+   keep their own scrolling. */
+.fullscreen-wrapper {
+  padding: 0 !important;
+  min-height: 0 !important;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+.fullscreen-wrapper > .fullscreen-container {
+  flex-shrink: 0;
+}
+
+/* Display showing: no page scroll, bounce or pinch-zoom. */
+html.kiosk-display-lock,
+html.kiosk-display-lock body {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+  height: 100%;
+  touch-action: pan-x pan-y;
+}
+
 /* Fullscreen mode - remove all padding/margins so 800x480 fits exactly */
 .fullscreen-wrapper:fullscreen {
   padding: 0 !important;

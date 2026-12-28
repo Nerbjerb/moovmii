@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useKioskScale, getResolutionChoice, setResolutionChoice } from "@/lib/kioskScale";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
 import { ArrowLeft, Square, Home } from "lucide-react";
@@ -13,9 +14,8 @@ export default function WeatherSettings() {
   const [temperatureUnit, setTemperatureUnit] = useState<"fahrenheit" | "celsius">("fahrenheit");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showResolutionPanel, setShowResolutionPanel] = useState(false);
-  const [selectedResolution, setSelectedResolution] = useState(() => localStorage.getItem('kioskResolution') || '800x480');
-  const scaleMap: Record<string, number> = { '800x480': 1, '1024x600': 1.25, '1280x800': 1.6, '1920x1080': 2.25 };
-  const kioskScale = scaleMap[selectedResolution] || 1;
+  const [selectedResolution, setSelectedResolution] = useState(getResolutionChoice);
+  const kioskScale = useKioskScale(selectedResolution);
   const deviceId = getDeviceId();
 
   const { data: settings } = useQuery<KioskSettings>({
@@ -133,7 +133,7 @@ export default function WeatherSettings() {
           {showResolutionPanel && (
             <div className="absolute inset-0 z-50 bg-[#0b0b0b] flex flex-col justify-center items-center gap-[8px]" style={{ padding: '15px 20px' }}>
               <p style={{ fontFamily: 'Helvetica, Arial, sans-serif', fontSize: '13px', color: '#888', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '4px' }}>Display Resolution</p>
-              {(['800x480', '1024x600', '1280x800'] as const).map((res) => {
+              {(['auto', '800x480', '1024x600', '1280x800'] as const).map((res) => {
                 const [w, h] = res.split('x');
                 const isSelected = selectedResolution === res;
                 return (
@@ -147,14 +147,14 @@ export default function WeatherSettings() {
                       border: isSelected ? '2px solid #ffffff' : '2px solid transparent',
                     }}
                     onClick={() => {
-                      localStorage.setItem('kioskResolution', res);
+                      setResolutionChoice(res);
                       setSelectedResolution(res);
                       setShowResolutionPanel(false);
                     }}
                     data-testid={`button-resolution-${res}`}
                   >
                     <span style={{ fontFamily: 'Helvetica, Arial, sans-serif', fontSize: '20px', fontWeight: 700, color: isSelected ? '#ffffff' : '#ffffff' }}>
-                      {w} × {h}
+                      {res === 'auto' ? 'Automatic' : `${w} × ${h}`}
                     </span>
                   </div>
                 );

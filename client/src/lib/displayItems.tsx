@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import { LINE_ICONS } from "@/lib/lineIcons";
 import { pathDirLabel } from "@/lib/pathSuggest";
 import { FERRY_LINE_MAP } from "@/lib/ferryConfig";
-import { pathRouteShort, pathRouteColors } from "@shared/stopMetadata";
+import { ferryIconFor } from "@/lib/railAdapters";
+import { NJT_LINES } from "@/lib/njtStations";
+import { pathRouteShort, pathRouteColors, lineToColor } from "@shared/stopMetadata";
 import { layoutTiles, GRID_COLS, GRID_ROWS, type ClockSize, type TileLayout, type TileSize } from "@shared/tileLayout";
 import citibikeLogo from "@assets/tiles/citibike-logo.png";
 import carIcon from "@assets/tiles/car.png";
@@ -66,12 +68,35 @@ function Badge({ t, names, d }: { t: Item; names: ItemNames; d: number }) {
       </div>,
     );
   }
-  if (t.line.startsWith("FERRY-")) { const line = FERRY_LINE_MAP[t.line.replace("FERRY-", "")]; return box(line?.abbr ?? "Ferry", line?.color ?? "#228B9D"); }
+  if (t.line.startsWith("FERRY-")) return slot(<img src={ferryIconFor(t.line)} alt="NYC Ferry" style={{ width: d * 1.08, height: d * 1.08 }} />);
+  if (t.line.startsWith("NJB-")) return box(t.line.replace("NJB-", ""), "#1A2B57");
+  if (RAIL_BADGE.test(t.line)) { const [sys, color] = railMark(t.line); return box(sys, color); }
   if (t.line.startsWith("PATH-")) return box(pathRouteShort[t.line] || "PATH", pathRouteColors[t.line] || "#8a8a8a");
   if (isBusLine(t.line)) return box((t.line.split("_")[1] || t.line.replace("BUS-", "")).replace(/-?SBS|\+/g, ""), /SBS|\+/.test(t.line) ? "#00ADEF" : "#0039A6");
   const icon = LINE_ICONS[t.line];
   return icon ? slot(<img src={icon} alt={t.line} style={{ width: d, height: d }} />) : box(t.line.replace(/^[A-Z]+-/, "").slice(0, 6), "#555");
 }
+
+// Commuter rail: the system's initials on the line's color.
+const RAIL_BADGE = /^(LIRR-|MNR-|NJT-)/;
+const RAIL_NAMES: Record<string, string[]> = {
+  LIRR: ["Babylon", "Hempstead", "Oyster Bay", "Ronkonkoma", "Montauk", "Long Beach", "Far Rockaway", "West Hempstead", "Port Washington", "Port Jefferson"],
+  MNR: ["Hudson", "Harlem", "New Haven", "New Canaan", "Danbury", "Waterbury"],
+};
+export const railMark = (line: string): [string, string] => {
+  const sys = line.split("-")[0];
+  const njt = NJT_LINES.find((l) => l.id === line);
+  return [sys, njt?.color ?? (lineToColor[line] || "#555").slice(0, 7)];
+};
+export const railLineName = (line: string) => {
+  const [sys, n] = line.split("-");
+  return NJT_LINES.find((l) => l.id === line)?.name ?? (RAIL_NAMES[sys]?.[Number(n) - 1] ? `${RAIL_NAMES[sys][Number(n) - 1]} ${sys === "LIRR" ? "Branch" : "Line"}` : sys);
+};
+const railDir = (line: string, dir: string) =>
+  line === "SIR" ? (dir === "Uptown" ? "To St George" : "To Tottenville")
+    : line.startsWith("MNR-") ? (dir === "Downtown" ? "To Grand Central" : "From Grand Central")
+    : line === "NJT-AC" ? (dir === "Uptown" ? "To Philadelphia" : "To Atlantic City")
+    : dir === "Uptown" ? "To New York" : "From New York";
 
 export function describe(t: Item, names: ItemNames, badgeSize = 28): { badge: React.ReactNode; title: string; sub: string; growable: boolean } {
   const badge = <Badge t={t} names={names} d={badgeSize} />;
@@ -82,8 +107,10 @@ export function describe(t: Item, names: ItemNames, badgeSize = 28): { badge: Re
   }
   if (t.line.startsWith("FERRY-")) {
     const line = FERRY_LINE_MAP[t.line.replace("FERRY-", "")];
-    return { badge, title: line?.stops.find((s) => s.id === t.stop)?.name ?? t.stop, sub: `${line?.name ?? "NYC"} ferry · ${t.direction}`, growable: true };
+    return { badge, title: line?.stops.find((s) => s.id === t.stop)?.name ?? t.stop, sub: `${line?.name ?? "NYC"} ferry · ${t.direction === "Inbound" ? "To Wall St/Pier 11" : "Away from Wall St"}`, growable: true };
   }
+  if (t.line.startsWith("NJB-")) return { badge, title: titleCase(t.direction || "Bus stop"), sub: "NJ Transit bus", growable: true };
+  if (RAIL_BADGE.test(t.line) || t.line === "SIR") return { badge, title: t.stop, sub: `${t.line === "SIR" ? "Staten Island Railway" : railLineName(t.line)} · ${railDir(t.line, t.direction)}`, growable: true };
   if (t.line.startsWith("PATH-")) return { badge, title: t.stop, sub: `PATH · ${pathDirLabel(t.direction as "Uptown" | "Downtown")}`, growable: true };
   if (isBusLine(t.line)) {
     const n = names.bus[itemKey(t)];

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useKioskScale } from "@/lib/kioskScale";
 import { useLocation } from "wouter";
 import { ArrowLeft, Home } from "lucide-react";
 
@@ -6,8 +7,7 @@ const font = { fontFamily: "Helvetica, Arial, sans-serif" };
 
 export default function BusSettings() {
   const [, setLocation] = useLocation();
-  const scaleMap: Record<string, number> = { "800x480": 1, "1024x600": 1.25, "1280x800": 1.6, "1920x1080": 2.25 };
-  const [kioskScale] = useState(() => scaleMap[localStorage.getItem("kioskResolution") || "800x480"] || 1);
+  const kioskScale = useKioskScale();
 
   return (
     <div className="min-h-screen bg-[#0b0b0b] flex flex-col items-center justify-center p-8 fullscreen-wrapper">

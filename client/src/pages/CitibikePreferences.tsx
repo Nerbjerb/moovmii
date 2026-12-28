@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useKioskScale } from "@/lib/kioskScale";
 import { useLocation } from "wouter";
 import { ArrowLeft, Home } from "lucide-react";
 
@@ -12,8 +13,7 @@ export function getCitibikeShowParking(): boolean {
 
 export default function CitibikePreferences() {
   const [, setLocation] = useLocation();
-  const scaleMap: Record<string, number> = { "800x480": 1, "1024x600": 1.25, "1280x800": 1.6, "1920x1080": 2.25 };
-  const kioskScale = scaleMap[localStorage.getItem("kioskResolution") || "800x480"] || 1;
+  const kioskScale = useKioskScale();
 
   const [showParking, setShowParking] = useState<boolean>(getCitibikeShowParking);
 

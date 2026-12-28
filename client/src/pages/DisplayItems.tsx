@@ -1,13 +1,14 @@
 // Tablet settings: resize, reorder and remove the tile display's items, and pick
-// the clock size. Adding items happens on the phone (gear → On Your Phone).
+// the clock size. "Add" opens the tablet's own picker screens (pages/TabletSetup.tsx).
+import { useKioskScale } from "@/lib/kioskScale";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
-import { ArrowLeft, ArrowUp, ArrowDown, X, Home } from "lucide-react";
+import { ArrowLeft, ArrowUp, ArrowDown, X, Home, Plus } from "lucide-react";
 import { getDeviceId } from "@/lib/deviceId";
 import { getTiles } from "@/lib/localStorageDB";
 import { TILE_SIZES_KEY, CLOCK_SIZE_KEY, HIDDEN_TILES_KEY, getTileSizes, getClockSize, getHiddenTiles, pushLocalConfig } from "@/lib/deviceConfigSync";
 import { describe, useItemNames, summarize, counterLine, MiniGrid, sectionsOf, moveInSection, reorderForHide, SectionHeading, SizeButtons, HideButton, placeText, CLOCK_OPTIONS, clockName, clockOnlyLayout, itemKey, type Item, type Sizes } from "@/lib/displayItems";
-import type { TileSize } from "@shared/tileLayout";
+import { MAX_ITEMS, type TileSize } from "@shared/tileLayout";
 
 const font = { fontFamily: "Helvetica, Arial, sans-serif" };
 const MIN_ITEMS = 2;
@@ -24,8 +25,7 @@ export default function DisplayItems() {
 
 export function DisplayItemsView({ draft }: { draft?: DraftHost }) {
   const [, setLocation] = useLocation();
-  const scaleMap: Record<string, number> = { "800x480": 1, "1024x600": 1.25, "1280x800": 1.6, "1920x1080": 2.25 };
-  const [kioskScale] = useState(() => scaleMap[localStorage.getItem("kioskResolution") || "800x480"] || 1);
+  const kioskScale = useKioskScale();
   const deviceId = getDeviceId();
   const [view, setView] = useState<"items" | "clock">("items");
   const [items, setItemsState] = useState<Item[]>(() => draft ? draft.initial.items : getTiles(deviceId).map((t) => ({ line: t.line, stop: t.stop, direction: t.direction })));
@@ -91,7 +91,17 @@ export function DisplayItemsView({ draft }: { draft?: DraftHost }) {
                   {draft.busy ? "Saving…" : "Finish"}
                 </button>
               )
-              : <button style={square} aria-label="Home" onClick={() => setLocation("/")} data-testid="button-items-home"><Home className="w-5 h-5" /></button>}
+              : (
+                <>
+                  {view === "items" && (
+                    <button onClick={() => setLocation("/add-item")} disabled={items.length >= MAX_ITEMS} data-testid="button-items-add"
+                      style={{ ...font, height: 46, padding: "0 16px", borderRadius: 8, border: "none", fontSize: 16, fontWeight: 700, flexShrink: 0, display: "flex", alignItems: "center", gap: 6, cursor: items.length >= MAX_ITEMS ? "default" : "pointer", backgroundColor: items.length >= MAX_ITEMS ? "#3a393f" : "#fff", color: items.length >= MAX_ITEMS ? "#8a8a8a" : "#000" }}>
+                      <Plus className="w-5 h-5" />Add
+                    </button>
+                  )}
+                  <button style={square} aria-label="Home" onClick={() => setLocation("/")} data-testid="button-items-home"><Home className="w-5 h-5" /></button>
+                </>
+              )}
           </div>
 
           {view === "items" && (
@@ -100,7 +110,7 @@ export function DisplayItemsView({ draft }: { draft?: DraftHost }) {
                 <span style={{ fontSize: 17, fontWeight: 700, flex: 1 }}>Clock & Weather Size</span>
                 <span style={{ fontSize: 14, color: "#999" }}>{clockName(clockSize)} ›</span>
               </button>
-              {items.length === 0 && !draft && <div style={{ fontSize: 15, color: "#9a9a9a", padding: "20px 4px", lineHeight: 1.5 }}>This tablet has no tile items yet. Tap the gear on the main screen and choose On Your Phone to add some.</div>}
+              {items.length === 0 && !draft && <div style={{ fontSize: 15, color: "#9a9a9a", padding: "20px 4px", lineHeight: 1.5 }}>This tablet has no tile items yet. Tap Add at the top to choose some.</div>}
               {draft && items.length < MIN_ITEMS && <div style={{ fontSize: 15, color: "#9a9a9a", padding: "8px 4px", lineHeight: 1.5 }} data-testid="text-need-more">Pick at least {MIN_ITEMS} items. Go back to add more.</div>}
               {items.length > 0 && <SectionHeading kind="visible" empty={sec.visible.length === 0} />}
               {items.length > 0 && [...sec.visible, -1, ...sec.hidden].map((i) => {
@@ -130,7 +140,7 @@ export function DisplayItemsView({ draft }: { draft?: DraftHost }) {
                   </div>
                 );
               })}
-              {items.length > 0 && <div style={{ fontSize: 13, color: "#777", padding: "6px 4px 0", flexShrink: 0 }}>{draft ? (draft.stepLabel ? `${draft.stepLabel} · ` : "") + "Set each item's size and order. Anything that does not fit is hidden and reached by swiping. You can change this later from the gear." : "To add something new, tap the gear on the main screen and choose On Your Phone."}</div>}
+              {items.length > 0 && <div style={{ fontSize: 13, color: "#777", padding: "6px 4px 0", flexShrink: 0 }}>{draft ? (draft.stepLabel ? `${draft.stepLabel} · ` : "") + "Set each item's size and order. Anything that does not fit is hidden and reached by swiping. You can change this later from the gear." : (items.length >= MAX_ITEMS ? `A display can save ${MAX_ITEMS} items. Remove one to add another.` : "To add something new, tap Add at the top.")}</div>}
             </div>
           )}
 

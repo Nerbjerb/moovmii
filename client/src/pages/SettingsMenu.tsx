@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { useKioskScale, getResolutionChoice, setResolutionChoice } from "@/lib/kioskScale";
 import { useLocation } from "wouter";
 import { ArrowLeft, Wifi, Monitor, Train, Bus, Ship, Car, Bike, Square, Home, LayoutGrid } from "lucide-react";
 import moovmiiLogoV2 from "@assets/moovmii logo v2 (White).png";
@@ -44,8 +45,7 @@ const transportModes = [
 
 export default function SettingsMenu() {
   const [, setLocation] = useLocation();
-  const scaleMap: Record<string, number> = { "800x480": 1, "1024x600": 1.25, "1280x800": 1.6, "1920x1080": 2.25 };
-  const [kioskScale] = useState(() => scaleMap[localStorage.getItem("kioskResolution") || "800x480"] || 1);
+  const kioskScale = useKioskScale();
   const deviceId = getDeviceId();
 
   // "?view=display" opens straight on Display & Brightness (the way back from Tile Sizes & Order).
@@ -78,7 +78,7 @@ export default function SettingsMenu() {
     syncState === "updating" ? "Updating..." :
     "Sync For Latest Updates";
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [selectedResolution, setSelectedResolution] = useState(() => localStorage.getItem("kioskResolution") || "800x480");
+  const [selectedResolution, setSelectedResolution] = useState(getResolutionChoice);
   const [dimSettings, setDimSettings] = useState<ScreenDimSettings>(getScreenDimSettings);
   // Which dim-time dropdown is open. Native <select> popups don't render in the
   // GeckoView kiosk, so the time pickers are custom in-app dropdowns.
@@ -113,38 +113,16 @@ export default function SettingsMenu() {
     return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
   }, []);
 
-  const detectBestResolution = (): string => {
-    const sw = window.screen.width;
-    const sh = window.screen.height;
-    const options = [
-      { res: "800x480",   w: 800,  h: 480  },
-      { res: "1024x600",  w: 1024, h: 600  },
-      { res: "1280x800",  w: 1280, h: 800  },
-      { res: "1920x1080", w: 1920, h: 1080 },
-    ];
-    return options.reduce((best, opt) => {
-      const d = Math.abs(opt.w - sw) + Math.abs(opt.h - sh);
-      const bd = Math.abs(best.w - sw) + Math.abs(best.h - sh);
-      return d < bd ? opt : best;
-    }).res;
-  };
-
   const toggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen().catch(console.error);
-      const bestRes = detectBestResolution();
-      const current = localStorage.getItem("kioskResolution") || "800x480";
-      if (bestRes !== current) {
-        localStorage.setItem("kioskResolution", bestRes);
-        setTimeout(() => window.location.reload(), 200);
-      }
     } else {
       document.exitFullscreen().catch(console.error);
     }
   }, []);
 
   const handleResolutionSelect = (res: string) => {
-    localStorage.setItem("kioskResolution", res);
+    setResolutionChoice(res);
     setSelectedResolution(res);
   };
 
@@ -342,20 +320,21 @@ export default function SettingsMenu() {
 
               {/* Resolution */}
               <div className="flex flex-col gap-2">
-                <span style={{ ...font, fontSize: "15px", fontWeight: 600, color: "#ffffff" }}>Screen Resolution</span>
+                <span style={{ ...font, fontSize: "15px", fontWeight: 600, color: "#ffffff" }}>Screen Size</span>
                 <div className="flex gap-[8px]">
-                  {(["800x480", "1024x600", "1280x800", "1920x1080"] as const).map((res) => {
+                  {(["auto", "800x480", "1024x600", "1280x800", "1920x1080"] as const).map((res) => {
                     const [w, h] = res.split("x");
                     const isSelected = selectedResolution === res;
                     return (
                       <button
                         key={res}
                         onClick={() => handleResolutionSelect(res)}
+                        data-testid={`button-resolution-${res}`}
                         className="flex-1 rounded-[6px] flex items-center justify-center hover:opacity-80 transition-opacity"
                         style={{ height: "44px", backgroundColor: isSelected ? "#ffffff" : "#2D2C31", border: "none", cursor: "pointer" }}
                       >
                         <span style={{ ...font, fontSize: "13px", fontWeight: 700, color: isSelected ? "#000000" : "#ffffff" }}>
-                          {w}×{h}
+                          {res === "auto" ? "Automatic" : `${w}×${h}`}
                         </span>
                       </button>
                     );
