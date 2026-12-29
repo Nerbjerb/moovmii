@@ -24,6 +24,24 @@ const SAMPLE: TileScreenItem[] = [
   { id: "k", label: "W 21 St & 6 Ave", kind: "citibike", data: { ebikes: 4, bikes: 7, docks: 15 } },
 ];
 
+// ?sched=1 marks later times as timetable times (gray) to check that look.
+if (new URLSearchParams(window.location.search).get("sched")) {
+  const marks: Record<string, boolean[]> = { a: [false, true, true], b: [true, true, true], d: [false, false, true], f: [false, true, true], h: [true, true, true] };
+  for (const item of SAMPLE) if (item.kind === "train" && marks[item.id]) (item.data as any).arrivalScheduled = marks[item.id];
+}
+
+// ?citibike=1 shows one Citi Bike station at each tile size.
+if (new URLSearchParams(window.location.search).get("citibike")) {
+  SAMPLE.splice(0, SAMPLE.length,
+    { id: "cb1", label: "W 21 St & 6 Ave", kind: "citibike", size: 1, data: { ebikes: 4, bikes: 7, docks: 15 } },
+    train("x", "72 St", ["1", "3", "1"], [26, 38, 66]),
+    train("y", "West 4th St", ["C", "A", "C"], [6, 12, 19]),
+    { id: "cb2", label: "W 21 St & 6 Ave", kind: "citibike", size: 2, data: { ebikes: 12, bikes: 18, docks: 23 } },
+    { id: "cb1p", label: "Broadway & 31 St", kind: "citibike", size: 1, data: { ebikes: 12, bikes: 18, docks: 23, docksOn1: true } },
+    { id: "cb3", label: "W 21 St & 6 Ave", kind: "citibike", size: 3, data: { ebikes: 4, bikes: 7, docks: 15 } },
+  );
+}
+
 const BADGES = ["none", "starting", "ending"] as const;
 const TEXT = { none: null, starting: "Rain starting at 2PM", ending: "Rain ending at 8PM" };
 

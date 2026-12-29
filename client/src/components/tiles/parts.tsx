@@ -20,8 +20,8 @@ export const card = (left: number, width: number): CSSProperties => ({
 });
 
 // Absolutely positioned single line of text. `maxWidth` shrinks the type to fit.
-export function Text({ x, y, size, bold, center, maxWidth, children }: {
-  x: number; y: number; size: number; bold?: boolean; center?: boolean; maxWidth?: number; children: string | number;
+export function Text({ x, y, size, bold, center, maxWidth, color = "#fff", children }: {
+  x: number; y: number; size: number; bold?: boolean; center?: boolean; maxWidth?: number; color?: string; children: string | number;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -34,7 +34,7 @@ export function Text({ x, y, size, bold, center, maxWidth, children }: {
   return (
     <span ref={ref} style={{
       position: "absolute", left: x, top: y, fontFamily: font, fontSize: size, fontWeight: bold ? 700 : 400,
-      color: "#fff", whiteSpace: "nowrap", lineHeight: 1.15, transform: center ? "translateX(-50%)" : undefined,
+      color, whiteSpace: "nowrap", lineHeight: 1.15, transform: center ? "translateX(-50%)" : undefined,
       ...(maxWidth ? { maxWidth, overflow: "hidden" } : {}),
     }}>{children}</span>
   );

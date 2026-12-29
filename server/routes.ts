@@ -3,6 +3,9 @@ import { precipBadge } from "@shared/precipBadge";
 import { deviceWeatherLocation } from "./deviceWeatherLocation";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { pool } from "./db";
+import { upcomingScheduled, mergeScheduled, ensureSchedule } from "./schedules";
+import { railStopCoords } from "@shared/railStopCoords";
 import { mapOWMCodeToIcon } from "@shared/weatherIconMapper";
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
 import { feedUrls, lineToFeedGroup, getSameColorLines, getStopId, getFeedUrlsForLines, njtStationCodeMap } from "@shared/stopMetadata";
@@ -512,6 +515,9 @@ p{color:#888;font-size:13px}</style></head>
       const isLIRR = lineList.some(l => l.startsWith("LIRR"));
       const isMNR = lineList.some(l => l.startsWith("MNR"));
       const isCommuterRail = isLIRR || isMNR;
+      // Metro-North items store "Downtown" for trains toward Grand Central;
+      // LIRR items store "Uptown" for trains toward Manhattan.
+      const wantInbound = isMNR ? direction === "Downtown" : direction === "Uptown";
       
       // LIRR and Metro-North don't use N/S suffixes
       let fullStopId: string;
@@ -660,7 +666,7 @@ p{color:#888;font-size:13px}</style></head>
           let matchedLine = "";
 
           if (isCommuterRail) {
-            if (direction === "Uptown") {
+            if (wantInbound) {
               // Inbound: merge every branch serving this stop — riders at a hub
               // like Jamaica want the next train into the city regardless of
               // branch. Reverse-map the GTFS route to our internal branch ID so
@@ -699,10 +705,27 @@ p{color:#888;font-size:13px}</style></head>
           // For LIRR/MNR, filter by direction using GTFS direction_id
           // direction_id: 0 = Outbound (away from Manhattan), 1 = Inbound (to Manhattan)
           if (isCommuterRail) {
-            const tripDirectionId = (trip as any)?.directionId;
-            const requestedDirectionId = direction === "Uptown" ? 1 : 0;
-            if (tripDirectionId !== undefined && tripDirectionId !== requestedDirectionId) {
-              continue;
+            if (isMNR) {
+              // The Metro-North feed carries no direction_id, so work it out
+              // from where the train ends: nearer Grand Central than this
+              // station means it is heading in, farther means heading out.
+              const stus = entity.tripUpdate.stopTimeUpdate || [];
+              const lastStop = stus.length ? String(stus[stus.length - 1].stopId || "") : "";
+              const here = railStopCoords.mnr[fullStopId];
+              const end = railStopCoords.mnr[lastStop];
+              const gct = railStopCoords.mnr["1"];
+              if (!lastStop || lastStop === fullStopId) continue; // ends here: nobody boards
+              if (here && end && gct) {
+                const d2 = (p: [number, number]) => (p[0] - gct[0]) ** 2 + ((p[1] - gct[1]) * 0.76) ** 2;
+                const tripInbound = d2(end) < d2(here);
+                if (tripInbound !== wantInbound) continue;
+              }
+            } else {
+              const tripDirectionId = (trip as any)?.directionId;
+              const requestedDirectionId = wantInbound ? 1 : 0;
+              if (tripDirectionId !== undefined && tripDirectionId !== requestedDirectionId) {
+                continue;
+              }
             }
           }
 
@@ -713,7 +736,11 @@ p{color:#888;font-size:13px}</style></head>
           if (isLIRR && direction === "Uptown") {
             const stus = entity.tripUpdate.stopTimeUpdate || [];
             tripTerminal = stus.length ? String(stus[stus.length - 1].stopId || "") : "";
-            if (tripTerminal !== "237" && tripTerminal !== "349") continue;
+            // Trains on the branch the rider picked are kept wherever they
+            // end (Oyster Bay and West Hempstead trains mostly end at Jamaica
+            // or Atlantic Terminal); other branches only when Manhattan-bound.
+            const manhattan = tripTerminal === "237" || tripTerminal === "349";
+            if (!manhattan && !linesToFetch.includes(matchedLine)) continue;
           }
 
           for (const stopTimeUpdate of entity.tripUpdate.stopTimeUpdate || []) {
@@ -756,7 +783,43 @@ p{color:#888;font-size:13px}</style></head>
       // commute-time filter can still surface catchable trains on frequent
       // services instead of blanking when the nearest few are all too soon.
       arrivals.sort((a, b) => a.minutes - b.minutes);
-      const topArrivals = arrivals.slice(0, 12);
+
+      // LIRR and Metro-North: fill in after the live times from the published
+      // timetable, using the same branch and direction rules as above.
+      let withSchedule: Array<(typeof arrivals)[number] & { scheduled: boolean }> = arrivals.map((a) => ({ ...a, scheduled: false }));
+      if (isCommuterRail) {
+        // The railroad feeds sometimes list one train twice.
+        for (let i = arrivals.length - 1; i > 0; i--) {
+          if (arrivals[i].minutes === arrivals[i - 1].minutes && arrivals[i].line === arrivals[i - 1].line) arrivals.splice(i, 1);
+        }
+        const system = isLIRR ? "lirr" : "mnr";
+        const prefix = isLIRR ? "LIRR" : "MNR";
+        const gct = railStopCoords.mnr["1"];
+        const here = railStopCoords.mnr[fullStopId];
+        const d2 = (p: [number, number]) => (p[0] - gct[0]) ** 2 + ((p[1] - gct[1]) * 0.76) ** 2;
+        const scheduled = upcomingScheduled(system, fullStopId, (d) => {
+          if (!d.last || d.last === fullStopId) return false;
+          const internal = `${prefix}-${d.route}`;
+          if (branchToGtfsRoute[internal] !== d.route) return false;
+          const picked = linesToFetch.includes(internal);
+          if (isMNR) {
+            const end = railStopCoords.mnr[d.last];
+            if (!here || !end) return false;
+            if ((d2(end) < d2(here)) !== wantInbound) return false;
+            return wantInbound || picked;
+          }
+          if (d.direction !== (wantInbound ? 1 : 0)) return false;
+          if (!wantInbound) return picked;
+          return picked || d.last === "237" || d.last === "349";
+        }).map((d) => ({
+          line: `${prefix}-${d.route}`,
+          minutes: d.minutes,
+          headsign: "",
+          terminal: isLIRR && wantInbound ? d.last : undefined,
+        }));
+        withSchedule = mergeScheduled(arrivals, scheduled);
+      }
+      const topArrivals = withSchedule.slice(0, 12);
 
       // Terminal station names with their boroughs
       const terminalStations: Record<string, Record<string, { station: string; borough: string }>> = {
@@ -951,8 +1014,8 @@ p{color:#888;font-size:13px}</style></head>
       // LIRR inbound: subtitle reflects the soonest train's actual terminal
       if (isLIRR && direction === "Uptown" && topArrivals[0]?.terminal) {
         terminalInfo = {
-          station: topArrivals[0].terminal === "349" ? "Grand Central" : "Penn Station",
-          borough: "Manhattan",
+          station: ({ "349": "Grand Central", "237": "Penn Station", "102": "Jamaica", "241": "Atlantic Terminal", "90": "Hunterspoint Av", "118": "Long Island City" } as Record<string, string>)[topArrivals[0].terminal] ?? "Penn Station",
+          borough: topArrivals[0].terminal === "241" ? "Brooklyn" : ["102", "90", "118"].includes(topArrivals[0].terminal) ? "Queens" : "Manhattan",
         };
       }
 
@@ -963,6 +1026,8 @@ p{color:#888;font-size:13px}</style></head>
         subtitle: terminalInfo.station,
         arrivalMinutes: topArrivals.map(a => a.minutes),
         arrivalLines: topArrivals.map(a => a.line),
+        // true = from the published timetable, not the live feed
+        arrivalScheduled: topArrivals.map(a => a.scheduled),
       };
 
       res.json(subwayData);
@@ -1871,10 +1936,11 @@ p{color:#888;font-size:13px}</style></head>
       const targetDir = direction === "Inbound" ? 0 : 1;
 
       // Collect arrivals across all requested routes, tracking which route each belongs to
-      const arrivals: { mins: number; routeId: string }[] = [];
+      const arrivals: { mins: number; routeId: string; scheduled: boolean }[] = [];
 
       for (const routeId of routeIdList) {
         const routeArrivals: number[] = [];
+        const fromTimetable = new Set<number>();
         for (const trip of ferryTripsCache) {
           if (trip.routeId !== routeId) continue;
           if (trip.directionId !== targetDir) continue;
@@ -1897,6 +1963,7 @@ p{color:#888;font-size:13px}</style></head>
             const mins = Math.round((secs - nowSecs) / 60);
             if (mins >= 0 && mins <= 120 && !routeArrivals.some(m => Math.abs(m - mins) <= 10)) {
               routeArrivals.push(mins);
+              fromTimetable.add(mins);
               if (routeArrivals.length >= 3) break;
             }
           }
@@ -1904,7 +1971,7 @@ p{color:#888;font-size:13px}</style></head>
         }
 
         for (const mins of routeArrivals) {
-          arrivals.push({ mins, routeId });
+          arrivals.push({ mins, routeId, scheduled: fromTimetable.has(mins) });
         }
       }
 
@@ -1952,6 +2019,7 @@ p{color:#888;font-size:13px}</style></head>
         destination: direction === "Inbound" ? "Wall St / Pier 11" : outboundDest,
         subtitle: stopName,
         arrivalMinutes: top.map(a => a.mins),
+        arrivalScheduled: top.map(a => a.scheduled),
         arrivalLines: top.map(a => `FERRY-${a.routeId}`),
       });
     } catch (error) {
@@ -1966,21 +2034,55 @@ p{color:#888;font-size:13px}</style></head>
   // Station departure cache — keyed by station code, refreshed every 60s per station.
   const njtStationCache = new Map<string, { data: unknown; fetchedAt: number }>();
 
+  // The token is kept in the database so a restart or deploy reuses today's
+  // token instead of spending one of the 10 daily getToken calls.
+  let njtKvReady: Promise<unknown> | null = null;
+  const njtKv = () => (njtKvReady ??= pool.query(
+    "CREATE TABLE IF NOT EXISTS server_kv (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())"
+  ));
+  let njtTokenInFlight: Promise<string> | null = null;
+
   async function getNjtToken(): Promise<string> {
     const today = new Date().toISOString().slice(0, 10);
     if (njtTokenCache.token && njtTokenCache.dateKey === today) return njtTokenCache.token;
-    const username = process.env.NJTransit_Username;
-    const password = process.env.NJTransit_Password;
-    if (!username || !password) throw new Error("NJT credentials not configured");
-    const form = new FormData();
-    form.append("username", username);
-    form.append("password", password);
-    const res = await fetch("https://raildata.njtransit.com/api/TrainData/getToken", { method: "POST", body: form });
-    const json = await res.json() as { Authenticated: string; UserToken: string };
-    if (json.Authenticated !== "True" || !json.UserToken) throw new Error("NJT authentication failed");
-    njtTokenCache.token = json.UserToken;
-    njtTokenCache.dateKey = today;
-    return json.UserToken;
+    if (njtTokenInFlight) return njtTokenInFlight;
+    njtTokenInFlight = (async () => {
+      try {
+        await njtKv();
+        const saved = await pool.query("SELECT value FROM server_kv WHERE key = 'njt_token'");
+        const row = saved.rows[0] ? JSON.parse(saved.rows[0].value) as { token: string; dateKey: string } : null;
+        if (row?.token && row.dateKey === today) {
+          njtTokenCache.token = row.token;
+          njtTokenCache.dateKey = today;
+          return row.token;
+        }
+      } catch (e) {
+        console.warn("[NJT] could not read saved token:", (e as Error).message);
+      }
+      const username = process.env.NJTransit_Username;
+      const password = process.env.NJTransit_Password;
+      if (!username || !password) throw new Error("NJT credentials not configured");
+      const form = new FormData();
+      form.append("username", username);
+      form.append("password", password);
+      const res = await fetch("https://raildata.njtransit.com/api/TrainData/getToken", { method: "POST", body: form });
+      const json = await res.json() as { Authenticated: string; UserToken: string; errorMessage?: string };
+      if (json.Authenticated !== "True" || !json.UserToken) {
+        throw new Error(`NJT authentication failed${json.errorMessage ? `: ${json.errorMessage}` : ""}`);
+      }
+      njtTokenCache.token = json.UserToken;
+      njtTokenCache.dateKey = today;
+      try {
+        await pool.query(
+          "INSERT INTO server_kv (key, value) VALUES ('njt_token', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+          [JSON.stringify({ token: json.UserToken, dateKey: today })]
+        );
+      } catch (e) {
+        console.warn("[NJT] could not save token:", (e as Error).message);
+      }
+      return json.UserToken;
+    })().finally(() => { njtTokenInFlight = null; });
+    return njtTokenInFlight;
   }
 
   app.get("/api/njt/departures", async (req, res) => {
@@ -2317,9 +2419,12 @@ p{color:#888;font-size:13px}</style></head>
 
       // Parse "STATUS" like "in 13 Min" or "All Aboard" into minutes
       const now = new Date();
-      const parsedDeps: { mins: number; line: string }[] = [];
+      const parsedDeps: { mins: number; line: string; scheduled: boolean }[] = [];
       for (const dep of filtered) {
         let mins: number | null = null;
+        // A blank status means NJ Transit has no live estimate for this train
+        // yet, so the time is the timetable time.
+        const scheduled = dep.status === "";
         const inMatch = dep.status.match(/in\s+(\d+)\s*min/i);
         if (inMatch) {
           mins = parseInt(inMatch[1]);
@@ -2331,7 +2436,7 @@ p{color:#888;font-size:13px}</style></head>
           }
         }
         if (mins !== null && mins >= 0) {
-          parsedDeps.push({ mins, line: njtCodeToLine[dep.lineCode?.toUpperCase()] || line || "NJT" });
+          parsedDeps.push({ mins, line: njtCodeToLine[dep.lineCode?.toUpperCase()] || line || "NJT", scheduled });
         }
       }
       parsedDeps.sort((a, b) => a.mins - b.mins);
@@ -2358,6 +2463,7 @@ p{color:#888;font-size:13px}</style></head>
         destination,
         subtitle: payload.stationName || stop,
         arrivalMinutes,
+        arrivalScheduled: topDeps.map(d => d.scheduled),
         arrivalLines,
       });
     } catch (error) {

@@ -364,7 +364,7 @@ export default function Edit() {
               ))}
             </div>
           </div>
-          <Toggle label="Citi Bike: show open docks" hint="Adds a P with the number of free parking spots." on={!!cfg.extra.citibikeShowParking}
+          <Toggle label="Citi Bike: show open docks" hint="Adds a P with the number of free parking spots to 1-tile cards. 2- and 3-tile cards always show it." on={!!cfg.extra.citibikeShowParking}
             onChange={(v) => save({ extra: { citibikeShowParking: v } })} testId="toggle-edit-parking" />
           <div>
             <Label>Driving places</Label>

@@ -313,7 +313,7 @@ export default function Kiosk() {
   // services (e.g. PATH every few minutes) surface the next catchable trains
   // instead of blanking when the nearest few are all inside the commute window.
   const applyCommuteFilter = (arrival: SubwayArrival): SubwayArrival => {
-    const mapped = arrival.arrivalMinutes.map((mins, i) => ({ mins, line: arrival.arrivalLines[i] }));
+    const mapped = arrival.arrivalMinutes.map((mins, i) => ({ mins, line: arrival.arrivalLines[i], scheduled: !!arrival.arrivalScheduled?.[i] }));
     const catchable = mapped.filter(({ mins }) => mins >= commuteMinutes); // commuteMinutes 0 keeps all
     // Fall back to the nearest trains when none are catchable, so a row never
     // blanks — e.g. PATH publishes only ~2 trains, which can all sit inside the
@@ -323,6 +323,7 @@ export default function Kiosk() {
       ...arrival,
       arrivalMinutes: kept.map(f => f.mins),
       arrivalLines: kept.map(f => f.line),
+      arrivalScheduled: kept.map(f => f.scheduled),
     };
   };
 
@@ -337,7 +338,7 @@ export default function Kiosk() {
       mins.push(99);
       lines.push(fallbackLine);
     }
-    return { ...arrival, arrivalMinutes: mins, arrivalLines: lines };
+    return { ...arrival, arrivalMinutes: mins, arrivalLines: lines, arrivalScheduled: mins.map((_, i) => !!arrival.arrivalScheduled?.[i]) };
   };
 
   // Get preferences for each row
@@ -845,8 +846,9 @@ export default function Kiosk() {
       const ebikes = st?.ebikes_available ?? 0;
       return {
         id, size, hidden, kind: 'citibike', label: v.name ?? v.slots?.find((x: any) => x?.id)?.name ?? 'Citi Bike',
-        // Open docks (the P) follow the tablet's Citi Bike "Show parking" switch
-        data: { ebikes, bikes: Math.max(0, (st?.bikes_available ?? 0) - ebikes), docks: showParking ? (st?.docks_available ?? 0) : null },
+        // Open docks (the P) always show on 2 and 3 tiles; the Citi Bike
+        // "Show parking" switch adds them to 1-tile cards
+        data: { ebikes, bikes: Math.max(0, (st?.bikes_available ?? 0) - ebikes), docks: st ? (st.docks_available ?? 0) : null, docksOn1: showParking },
       };
     }
     if (t.line === 'DRIVING') {
@@ -876,6 +878,7 @@ export default function Kiosk() {
         subtitle: fix(track.subtitle),
         arrivalMinutes: track.arrivalMinutes,
         arrivalLines: lines,
+        arrivalScheduled: track.arrivalScheduled,
         alertLines: Array.from(new Set([t.line, ...lines])).filter((l) => hasAlertForLine(l)),
         isBus: !!track.isBus,
       },

@@ -64,6 +64,8 @@ export type SubwayArrival = {
   subtitle: string;
   arrivalMinutes: number[];
   arrivalLines: string[];
+  /** Parallel to arrivalMinutes: true = timetable time, not a live estimate. */
+  arrivalScheduled?: boolean[];
   isBus?: boolean;
 };
 
