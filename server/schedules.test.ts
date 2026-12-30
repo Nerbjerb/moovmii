@@ -1,5 +1,5 @@
 // Run: npx tsx server/schedules.test.ts
-import { buildSchedule, upcomingFrom, mergeScheduled, splitCsv, easternClock, shiftDate } from "./schedules";
+import { parseEasternTime, buildSchedule, upcomingFrom, mergeScheduled, splitCsv, easternClock, shiftDate } from "./schedules";
 
 let failed = 0;
 const eq = (name: string, got: unknown, want: unknown) => {
@@ -42,6 +42,11 @@ eq("filter", upcomingFrom(data, "A", at("2026-12-28T22:06:00Z"), (d) => d.direct
 const m = mergeScheduled([{ minutes: 5 }, { minutes: 20 }], [{ minutes: 6 }, { minutes: 22 }, { minutes: 25 }, { minutes: 50 }]);
 eq("merge keeps live, adds later timetable times", m.map((x) => [x.minutes, x.scheduled]), [[5, false], [20, false], [25, true], [50, true]]);
 eq("merge with no live", mergeScheduled([], [{ minutes: 9 }]).map((x) => [x.minutes, x.scheduled]), [[9, true]]);
+
+eq("eastern time, winter", parseEasternTime("30-Dec-2026 01:32:00 PM")?.toISOString(), "2026-12-30T18:32:00.000Z");
+eq("eastern time, summer", parseEasternTime("04-Jul-2026 12:05:00 AM")?.toISOString(), "2026-07-04T04:05:00.000Z");
+eq("eastern time, noon", parseEasternTime("04-Jul-2026 12:00:00 PM")?.toISOString(), "2026-07-04T16:00:00.000Z");
+eq("eastern time, junk", parseEasternTime("soon"), null);
 
 if (failed) process.exit(1);
 console.log("schedules: all checks passed");

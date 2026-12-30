@@ -1,7 +1,7 @@
 // Shared building blocks for the 4x3 tile display (Figma page "V3", 800x480).
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import { lineIcons } from "@/components/TrackCard";
-import { pathRouteColors } from "@shared/stopMetadata";
+import { pathRouteColors, lineToColor } from "@shared/stopMetadata";
 import alertTriangle from "@assets/tiles/alert-triangle.svg";
 import { ferryIconFor } from "@/lib/railAdapters";
 
@@ -54,6 +54,17 @@ export function AlertMark({ size, x, y }: { size: number; x?: number; y?: number
 // routes, ferry) get a colored circle with a short code.
 // With `onAlert`, a badge that carries the alert mark is tappable; small badges
 // get a larger invisible touch area.
+// LIRR has no line bullets of its own: a rounded square in the branch color
+// with the railroad's name on two lines. Too small to read under ~26 px, where
+// it is drawn as the plain color block.
+export function LirrBadge({ line, size }: { line: string; size: number }) {
+  return (
+    <div aria-label="Long Island Rail Road" style={{ width: size, height: size, borderRadius: Math.round(size * 0.2), backgroundColor: (lineToColor[line] || "#0039a6").slice(0, 7), display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", fontFamily: font, fontWeight: 700, fontSize: size * 0.166, lineHeight: 1.12, letterSpacing: -0.2, color: "#fff", textAlign: "center", whiteSpace: "nowrap", flexShrink: 0, overflow: "hidden" }}>
+      {size >= 26 && <><span>Long Island</span><span>Rail Road</span></>}
+    </div>
+  );
+}
+
 export function Bullet({ line, x, y, size, alert, bus, onAlert }: { line: string; x: number; y: number; size: number; alert?: boolean; bus?: boolean; onAlert?: (line: string) => void }) {
   const icon = line.startsWith("FERRY-") ? ferryIconFor(line) : lineIcons[line];
   const box: CSSProperties = { position: "absolute", left: x, top: y, width: size, height: size };
@@ -70,6 +81,8 @@ export function Bullet({ line, x, y, size, alert, bus, onAlert }: { line: string
         <div style={{ width: "100%", height: "78%", marginTop: "11%", borderRadius: Math.max(3, size * 0.12), backgroundColor: /SBS|\+/.test(line) ? "#00ADEF" : "#0039A6", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: font, fontWeight: 700, color: "#fff", fontSize: Math.min(size * 0.42, (size * (code.length >= 4 ? 0.76 : 0.9)) / (code.length * 0.7)), overflow: "hidden", whiteSpace: "nowrap" }}>
           {code}
         </div>
+      ) : line.startsWith("LIRR-") ? (
+        <LirrBadge line={line} size={size} />
       ) : icon ? (
         <img src={icon} alt={line} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
       ) : (

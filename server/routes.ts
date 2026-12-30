@@ -4,7 +4,7 @@ import { deviceWeatherLocation } from "./deviceWeatherLocation";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { pool } from "./db";
-import { upcomingScheduled, mergeScheduled, ensureSchedule } from "./schedules";
+import { upcomingScheduled, mergeScheduled, parseEasternTime, easternClock, scheduleInfo, nearestScheduleStop } from "./schedules";
 import { railStopCoords } from "@shared/railStopCoords";
 import { mapOWMCodeToIcon } from "@shared/weatherIconMapper";
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
@@ -590,6 +590,7 @@ p{color:#888;font-size:13px}</style></head>
       const arrivals: {
         line: string;
         minutes: number;
+        at?: number;
         headsign: string;
         terminal?: string;
       }[] = [];
@@ -772,6 +773,7 @@ p{color:#888;font-size:13px}</style></head>
             arrivals.push({
               line: matchedLine,
               minutes: minutesUntil,
+              at: arrivalTime,
               headsign: tripHeadsign,
               terminal: tripTerminal || undefined,
             });
@@ -814,6 +816,7 @@ p{color:#888;font-size:13px}</style></head>
         }).map((d) => ({
           line: `${prefix}-${d.route}`,
           minutes: d.minutes,
+          at: d.at,
           headsign: "",
           terminal: isLIRR && wantInbound ? d.last : undefined,
         }));
@@ -1028,6 +1031,8 @@ p{color:#888;font-size:13px}</style></head>
         arrivalLines: topArrivals.map(a => a.line),
         // true = from the published timetable, not the live feed
         arrivalScheduled: topArrivals.map(a => a.scheduled),
+        // departure as epoch seconds, for tiles that show the clock time
+        arrivalTimes: topArrivals.map(a => a.at ?? null),
       };
 
       res.json(subwayData);
@@ -1201,23 +1206,14 @@ p{color:#888;font-size:13px}</style></head>
       const terminalInfo = pathRouteInfo[fallbackDirection]?.[fallbackLine] || 
         { station: "Unknown", borough: fallbackDirection === "To NY" ? "Manhattan" : "New Jersey" };
       
-      // Generate simulated arrival times when feed is unavailable
-      const now = new Date();
-      const minuteOfHour = now.getMinutes();
-      const baseMinutes = (minuteOfHour % 10) + 2;
-      const simulatedArrivals = [
-        baseMinutes,
-        baseMinutes + 8 + (minuteOfHour % 5),
-        baseMinutes + 18 + (minuteOfHour % 7),
-      ];
-      
+      // No live data: send no times, so the display shows dashes. Never invent times.
       const fallbackData = {
         direction: fallbackDirection,
         line: fallbackLine,
         destination: terminalInfo.borough,
         subtitle: terminalInfo.station,
-        arrivalMinutes: simulatedArrivals,
-        arrivalLines: [fallbackLine, fallbackLine, fallbackLine],
+        arrivalMinutes: [],
+        arrivalLines: [],
       };
       
       res.json(fallbackData);
@@ -2030,9 +2026,9 @@ p{color:#888;font-size:13px}</style></head>
 
   // NJ Transit Rail API
   // Token is valid all day — fetch once and cache. Only 10 getToken calls allowed per day.
-  const njtTokenCache: { token: string; dateKey: string } = { token: "", dateKey: "" };
   // Station departure cache — keyed by station code, refreshed every 60s per station.
   const njtStationCache = new Map<string, { data: unknown; fetchedAt: number }>();
+  const njtArrivalsCache = new Map<string, { stationName: string; departures: Array<{ destination: string; lineCode: string; at: number; scheduled: boolean }>; fetchedAt: number }>();
 
   // The token is kept in the database so a restart or deploy reuses today's
   // token instead of spending one of the 10 daily getToken calls.
@@ -2040,50 +2036,150 @@ p{color:#888;font-size:13px}</style></head>
   const njtKv = () => (njtKvReady ??= pool.query(
     "CREATE TABLE IF NOT EXISTS server_kv (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())"
   ));
-  let njtTokenInFlight: Promise<string> | null = null;
 
-  async function getNjtToken(): Promise<string> {
-    const today = new Date().toISOString().slice(0, 10);
-    if (njtTokenCache.token && njtTokenCache.dateKey === today) return njtTokenCache.token;
-    if (njtTokenInFlight) return njtTokenInFlight;
-    njtTokenInFlight = (async () => {
-      try {
-        await njtKv();
-        const saved = await pool.query("SELECT value FROM server_kv WHERE key = 'njt_token'");
-        const row = saved.rows[0] ? JSON.parse(saved.rows[0].value) as { token: string; dateKey: string } : null;
-        if (row?.token && row.dateKey === today) {
-          njtTokenCache.token = row.token;
-          njtTokenCache.dateKey = today;
-          return row.token;
-        }
-      } catch (e) {
-        console.warn("[NJT] could not read saved token:", (e as Error).message);
+  // Daily count of calls made to NJ Transit, by kind, so usage can be checked
+  // against the account's limits at /api/njt/usage. Counted per New York day
+  // and saved to the database once a minute (the instance can restart any time).
+  type NjtCallKind = "rail_login" | "rail_data" | "bus_login" | "bus_data";
+  const njtCallsPending = new Map<string, number>();
+  function countNjtCall(kind: NjtCallKind) {
+    const key = `njt_calls:${easternClock(new Date()).date}:${kind}`;
+    njtCallsPending.set(key, (njtCallsPending.get(key) ?? 0) + 1);
+    // Rough early warning (this tally restarts with the process; the exact
+    // figures are at /api/njt/usage). 40,000 a day is the only published cap.
+    if (njtTally.key !== key) { njtTally.key = key; njtTally.n = 0; }
+    njtTally.n++;
+    if (njtTally.n === 20_000 || njtTally.n === 30_000) console.warn(`[NJT] ${njtTally.n} ${kind} calls so far today — approaching the daily limit; lengthen the cache`);
+  }
+  const njtTally = { key: "", n: 0 };
+  async function flushNjtCalls() {
+    if (njtCallsPending.size === 0) return;
+    const batch = Array.from(njtCallsPending.entries());
+    njtCallsPending.clear();
+    try {
+      await njtKv();
+      for (const [key, n] of batch) {
+        await pool.query(
+          "INSERT INTO server_kv (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = (server_kv.value::int + EXCLUDED.value::int)::text, updated_at = now()",
+          [key, String(n)],
+        );
       }
+    } catch (e) {
+      // Put the counts back so the next flush retries them.
+      for (const [key, n] of batch) njtCallsPending.set(key, (njtCallsPending.get(key) ?? 0) + n);
+      console.warn("[NJT] could not save call counts:", (e as Error).message);
+    }
+  }
+  setInterval(() => { void flushNjtCalls(); }, 60_000).unref();
+
+  app.get("/api/njt/usage", async (_req, res) => {
+    try {
+      await flushNjtCalls();
+      await njtKv();
+      const rows = await pool.query("SELECT key, value FROM server_kv WHERE key LIKE 'njt_calls:%' ORDER BY key DESC LIMIT 60");
+      const days: Record<string, Record<string, number>> = {};
+      for (const r of rows.rows as Array<{ key: string; value: string }>) {
+        const [, date, kind] = r.key.split(":");
+        (days[date] ??= {})[kind] = parseInt(r.value, 10) || 0;
+      }
+      res.json({ today: easternClock(new Date()).date, days });
+    } catch (e) {
+      res.status(500).json({ error: "Could not read NJ Transit usage" });
+    }
+  });
+
+  // One login per UTC day and per service (rail, bus), saved in
+  // the database so restarts reuse it. If NJ Transit rejects a saved token the
+  // store logs in again, at most once every 30 minutes so a persistent problem
+  // cannot burn through the handful of logins allowed per day.
+  function njtTokenStore(kvKey: string, kind: NjtCallKind, loginUrl: string) {
+    const cache = { token: "", dateKey: "" };
+    let inFlight: Promise<string> | null = null;
+    let lastForced = 0;
+    const today = () => new Date().toISOString().slice(0, 10);
+    const login = async (): Promise<string> => {
       const username = process.env.NJTransit_Username;
       const password = process.env.NJTransit_Password;
       if (!username || !password) throw new Error("NJT credentials not configured");
       const form = new FormData();
       form.append("username", username);
       form.append("password", password);
-      const res = await fetch("https://raildata.njtransit.com/api/TrainData/getToken", { method: "POST", body: form });
+      countNjtCall(kind);
+      const res = await fetch(loginUrl, { method: "POST", body: form });
       const json = await res.json() as { Authenticated: string; UserToken: string; errorMessage?: string };
       if (json.Authenticated !== "True" || !json.UserToken) {
         throw new Error(`NJT authentication failed${json.errorMessage ? `: ${json.errorMessage}` : ""}`);
       }
-      njtTokenCache.token = json.UserToken;
-      njtTokenCache.dateKey = today;
+      cache.token = json.UserToken;
+      cache.dateKey = today();
       try {
+        await njtKv();
         await pool.query(
-          "INSERT INTO server_kv (key, value) VALUES ('njt_token', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
-          [JSON.stringify({ token: json.UserToken, dateKey: today })]
+          "INSERT INTO server_kv (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+          [kvKey, JSON.stringify({ token: cache.token, dateKey: cache.dateKey })]
         );
       } catch (e) {
-        console.warn("[NJT] could not save token:", (e as Error).message);
+        console.warn(`[NJT] could not save ${kvKey}:`, (e as Error).message);
       }
-      return json.UserToken;
-    })().finally(() => { njtTokenInFlight = null; });
-    return njtTokenInFlight;
+      return cache.token;
+    };
+    const once = (fn: () => Promise<string>) => {
+      if (!inFlight) inFlight = fn().finally(() => { inFlight = null; });
+      return inFlight;
+    };
+    return {
+      get(): Promise<string> {
+        if (cache.token && cache.dateKey === today()) return Promise.resolve(cache.token);
+        return once(async () => {
+          try {
+            await njtKv();
+            const saved = await pool.query("SELECT value FROM server_kv WHERE key = $1", [kvKey]);
+            const row = saved.rows[0] ? JSON.parse(saved.rows[0].value) as { token: string; dateKey: string } : null;
+            if (row?.token && row.dateKey === today()) {
+              cache.token = row.token;
+              cache.dateKey = row.dateKey;
+              return row.token;
+            }
+          } catch (e) {
+            console.warn(`[NJT] could not read ${kvKey}:`, (e as Error).message);
+          }
+          return login();
+        });
+      },
+      /** The token was rejected: log in again unless that was tried recently. Null = not now. */
+      renew(rejected: string): Promise<string | null> {
+        if (cache.token && cache.token !== rejected) return Promise.resolve(cache.token); // someone already renewed
+        if (Date.now() - lastForced < 30 * 60_000) return Promise.resolve(null);
+        lastForced = Date.now();
+        console.warn(`[NJT] ${kvKey} was rejected, logging in again`);
+        return once(login);
+      },
+    };
   }
+  const isBadToken = (body: unknown) => /invalid token|token (is )?(invalid|expired)/i.test(String((body as any)?.errorMessage ?? ""));
+
+  /** POST to an NJ Transit API with the saved token; one fresh login and retry if the token is rejected. */
+  async function njtPost(store: ReturnType<typeof njtTokenStore>, kind: NjtCallKind, url: string, fields: Record<string, string>): Promise<unknown> {
+    const call = async (token: string) => {
+      const form = new FormData();
+      form.append("token", token);
+      for (const [k, v] of Object.entries(fields)) form.append(k, v);
+      countNjtCall(kind);
+      const res = await fetch(url, { method: "POST", body: form });
+      const text = await res.text();
+      try { return JSON.parse(text) as unknown; } catch { return null; }
+    };
+    const token = await store.get();
+    const body = await call(token);
+    if (!isBadToken(body)) return body;
+    const fresh = await store.renew(token);
+    if (!fresh) throw new Error("NJT token rejected");
+    return call(fresh);
+  }
+
+  const njtRailTokens = njtTokenStore("njt_token", "rail_login", "https://raildata.njtransit.com/api/TrainData/getToken");
+  const njtRailPost = (method: string, fields: Record<string, string> = {}) =>
+    njtPost(njtRailTokens, "rail_data", `https://raildata.njtransit.com/api/TrainData/${method}`, fields);
 
   app.get("/api/njt/departures", async (req, res) => {
     try {
@@ -2095,13 +2191,7 @@ p{color:#888;font-size:13px}</style></head>
         return res.json(cached.data);
       }
 
-      const token = await getNjtToken();
-      const form = new FormData();
-      form.append("token", token);
-      form.append("station", station);
-      form.append("line", "");
-      const njtRes = await fetch("https://raildata.njtransit.com/api/TrainData/getTrainSchedule19Rec", { method: "POST", body: form });
-      const raw = await njtRes.json() as {
+      const raw = await njtRailPost("getTrainSchedule19Rec", { station: station, line: "" }) as {
         STATION_2CHAR: string;
         STATIONNAME: string;
         ITEMS: Array<{
@@ -2144,11 +2234,7 @@ p{color:#888;font-size:13px}</style></head>
 
   app.get("/api/njt/stations", async (_req, res) => {
     try {
-      const token = await getNjtToken();
-      const form = new FormData();
-      form.append("token", token);
-      const njtRes = await fetch("https://raildata.njtransit.com/api/TrainData/getStationList", { method: "POST", body: form });
-      const data = await njtRes.json();
+      const data = await njtRailPost("getStationList");
       res.json(data);
     } catch (error) {
       console.error("Error fetching NJT stations:", error);
@@ -2158,34 +2244,10 @@ p{color:#888;font-size:13px}</style></head>
 
   // NJT arrivals in the same {destination, subtitle, arrivalMinutes} format as subway/LIRR
   // ── NJ Transit BUS (BUSDV2 API — same credentials as rail, different host) ──
-  const njtBusTokenCache: { token: string; dateKey: string } = { token: "", dateKey: "" };
+  const njtBusTokens = njtTokenStore("njt_bus_token", "bus_login", "https://pcsdata.njtransit.com/api/BUSDV2/authenticateUser");
   const njtBusCache = new Map<string, { data: unknown; fetchedAt: number }>();
-
-  async function getNjtBusToken(): Promise<string> {
-    const today = new Date().toISOString().slice(0, 10);
-    if (njtBusTokenCache.token && njtBusTokenCache.dateKey === today) return njtBusTokenCache.token;
-    const username = process.env.NJTransit_Username;
-    const password = process.env.NJTransit_Password;
-    if (!username || !password) throw new Error("NJT credentials not configured");
-    const form = new FormData();
-    form.append("username", username);
-    form.append("password", password);
-    const res = await fetch("https://pcsdata.njtransit.com/api/BUSDV2/authenticateUser", { method: "POST", body: form });
-    const json = await res.json() as { Authenticated: string; UserToken: string };
-    if (json.Authenticated !== "True" || !json.UserToken) throw new Error("NJT bus authentication failed");
-    njtBusTokenCache.token = json.UserToken;
-    njtBusTokenCache.dateKey = today;
-    return json.UserToken;
-  }
-
-  async function njtBusPost(method: string, fields: Record<string, string>): Promise<unknown> {
-    const token = await getNjtBusToken();
-    const form = new FormData();
-    form.append("token", token);
-    for (const [k, v] of Object.entries(fields)) form.append(k, v);
-    const res = await fetch(`https://pcsdata.njtransit.com/api/BUSDV2/${method}`, { method: "POST", body: form });
-    return res.json();
-  }
+  const njtBusPost = (method: string, fields: Record<string, string>): Promise<unknown> =>
+    njtPost(njtBusTokens, "bus_data", `https://pcsdata.njtransit.com/api/BUSDV2/${method}`, fields);
 
   // Route list for the settings picker (cached 24h)
   app.get("/api/njtbus/routes", async (_req, res) => {
@@ -2366,31 +2428,48 @@ p{color:#888;font-size:13px}</style></head>
       if (!stop) return res.status(400).json({ error: "stop query param required" });
 
       const stationCode = njtStationCodeMap[stop] || stop.toUpperCase();
-      const cached = njtStationCache.get(stationCode);
-      let payload: { stationName: string; departures: Array<{ destination: string; lineCode: string; lineAbbr: string; scheduledDep: string; status: string; secLate: number; track: string }> };
+      // Each departure is kept as an absolute time, so a cached answer stays
+      // correct as the minutes count down. That lets one NJ Transit call serve
+      // a station for 5 minutes; it is refreshed every minute once a train is
+      // within 15 minutes, when delays and cancellations matter most.
+      type NjtDep = { destination: string; lineCode: string; at: number; scheduled: boolean };
+      const nowSec = Math.floor(Date.now() / 1000);
+      const cached = njtArrivalsCache.get(stationCode);
+      const soon = cached?.departures.some((d) => d.at >= nowSec - 60 && d.at - nowSec <= 15 * 60);
+      const maxAge = soon ? 60_000 : 300_000;
+      let payload: { stationName: string; departures: NjtDep[] };
 
-      if (cached && Date.now() - cached.fetchedAt < 60_000) {
-        payload = cached.data as typeof payload;
+      if (cached && Date.now() - cached.fetchedAt < maxAge) {
+        payload = cached;
       } else {
-        const token = await getNjtToken();
-        const form = new FormData();
-        form.append("token", token);
-        form.append("station", stationCode);
-        form.append("line", "");
-        const njtRes = await fetch("https://raildata.njtransit.com/api/TrainData/getTrainSchedule19Rec", { method: "POST", body: form });
-        const raw = await njtRes.json() as { STATIONNAME: string; STATION_2CHAR: string; ITEMS: Array<{ DESTINATION: string; LINECODE: string; LINEABBREVIATION: string; SCHED_DEP_DATE: string; STATUS: string; SEC_LATE: string; TRACK: string }> };
-        if (!raw?.ITEMS) return res.status(502).json({ error: "Invalid NJT response" });
-        const departures = raw.ITEMS.map(item => ({
-          destination: item.DESTINATION.replace(/&#\d+;?/g, "").trim(),
-          lineCode: item.LINECODE,
-          lineAbbr: item.LINEABBREVIATION,
-          scheduledDep: item.SCHED_DEP_DATE,
-          status: item.STATUS?.trim() || "",
-          secLate: parseInt(item.SEC_LATE) || 0,
-          track: item.TRACK,
-        }));
-        payload = { stationName: raw.STATIONNAME, departures };
-        njtStationCache.set(stationCode, { data: payload, fetchedAt: Date.now() });
+        // If NJ Transit cannot be reached (down, daily limit, login rejected) the
+        // tile uses the last answer if it is recent, else the published timetable.
+        try {
+          const raw = await njtRailPost("getTrainSchedule19Rec", { station: stationCode, line: "" }) as { STATIONNAME: string; ITEMS: Array<{ DESTINATION: string; LINECODE: string; SCHED_DEP_DATE: string; STATUS: string; SEC_LATE: string }> };
+          if (!raw?.ITEMS) throw new Error("Invalid NJT response");
+          const fetchedSec = Math.floor(Date.now() / 1000);
+          const departures: NjtDep[] = [];
+          for (const item of raw.ITEMS) {
+            const status = item.STATUS?.trim() || "";
+            if (/cancel/i.test(status)) continue;
+            // NJ Transit sends New York clock times; the server runs in UTC.
+            const sched = parseEasternTime(item.SCHED_DEP_DATE);
+            const inMatch = status.match(/in\s+(\d+)\s*min/i);
+            // A blank status means no live estimate yet: the timetable time.
+            const scheduled = status === "";
+            const at = inMatch ? fetchedSec + parseInt(inMatch[1]) * 60
+              : sched ? Math.floor(sched.getTime() / 1000) + (scheduled ? 0 : parseInt(item.SEC_LATE) || 0)
+              : null;
+            if (at === null) continue;
+            departures.push({ destination: item.DESTINATION.replace(/&#\d+;?/g, "").trim(), lineCode: item.LINECODE, at, scheduled });
+          }
+          const fresh = { stationName: raw.STATIONNAME, departures, fetchedAt: Date.now() };
+          njtArrivalsCache.set(stationCode, fresh);
+          payload = fresh;
+        } catch (e) {
+          console.warn("[NJT] live departures unavailable:", (e as Error).message);
+          payload = cached && Date.now() - cached.fetchedAt < 30 * 60_000 ? cached : { stationName: stop, departures: [] };
+        }
       }
 
       // NJT direction filter: Inbound = towards NY Penn (destination contains "New York")
@@ -2417,29 +2496,39 @@ p{color:#888;font-size:13px}</style></head>
         BC: "NJT-ML", MB: "NJT-ML",
       };
 
-      // Parse "STATUS" like "in 13 Min" or "All Aboard" into minutes
-      const now = new Date();
-      const parsedDeps: { mins: number; line: string; scheduled: boolean }[] = [];
+      const parsedDeps: { mins: number; line: string; scheduled: boolean; at: number }[] = [];
       for (const dep of filtered) {
-        let mins: number | null = null;
-        // A blank status means NJ Transit has no live estimate for this train
-        // yet, so the time is the timetable time.
-        const scheduled = dep.status === "";
-        const inMatch = dep.status.match(/in\s+(\d+)\s*min/i);
-        if (inMatch) {
-          mins = parseInt(inMatch[1]);
-        } else if (dep.status === "All Aboard" || dep.status === "") {
-          // Fall back to scheduled time
-          const schedDate = new Date(dep.scheduledDep);
-          if (!isNaN(schedDate.getTime())) {
-            mins = Math.round((schedDate.getTime() - now.getTime()) / 60000);
-          }
-        }
-        if (mins !== null && mins >= 0) {
-          parsedDeps.push({ mins, line: njtCodeToLine[dep.lineCode?.toUpperCase()] || line || "NJT", scheduled });
-        }
+        const mins = Math.floor((dep.at - nowSec) / 60);
+        if (mins < 0) continue;
+        parsedDeps.push({ mins, line: njtCodeToLine[dep.lineCode?.toUpperCase()] || line || "NJT", scheduled: dep.scheduled, at: dep.at });
       }
       parsedDeps.sort((a, b) => a.mins - b.mins);
+
+      // Timetable times after the live ones (or instead of them when NJ
+      // Transit gave nothing). Direction: a train heads in when it ends nearer
+      // New York Penn (Philadelphia on the Atlantic City line) than this station.
+      const hereLL = railStopCoords.njt[stop];
+      const schedStop = hereLL ? nearestScheduleStop("njt", hereLL[0], hereLL[1]) : null;
+      const schedInfo = scheduleInfo("njt");
+      if (schedStop && schedInfo) {
+        const njtRouteToLine: Record<string, string> = {
+          NEC: "NJT-NE", NJCL: "NJT-NC", NJCLL: "NJT-NC", RARV: "NJT-RV", MNE: "NJT-ME", MNEG: "NJT-ME",
+          BNTN: "NJT-MC", BNTNM: "NJT-MC", MNBN: "NJT-ML", MNBNP: "NJT-ML", PASC: "NJT-PV", ATLC: "NJT-AC",
+        };
+        const hub: [number, number] = isACLine ? [39.9566, -75.1823] : [40.7506, -73.9935];
+        const d2 = (p: [number, number]) => (p[0] - hub[0]) ** 2 + ((p[1] - hub[1]) * 0.76) ** 2;
+        const lineOf = (route: string) => njtRouteToLine[schedInfo.routeNames.get(route) ?? ""];
+        const lastLive = parsedDeps.length ? parsedDeps[parsedDeps.length - 1].mins : -Infinity;
+        const sched = upcomingScheduled("njt", schedStop, (d) => {
+          const end = schedInfo.stops.get(d.last);
+          if (!lineOf(d.route) || !end || d.last === schedStop) return false;
+          if (isACLine !== (lineOf(d.route) === "NJT-AC")) return false;
+          return (d2(end) < d2(hereLL)) === isInbound;
+        }, { limit: 6 });
+        for (const d of sched) {
+          if (d.minutes > lastLive + 4) parsedDeps.push({ mins: d.minutes, line: lineOf(d.route), scheduled: true, at: d.at });
+        }
+      }
       const topDeps = parsedDeps.slice(0, 3);
       const arrivalMinutes = topDeps.map(d => d.mins);
 
@@ -2464,6 +2553,7 @@ p{color:#888;font-size:13px}</style></head>
         subtitle: payload.stationName || stop,
         arrivalMinutes,
         arrivalScheduled: topDeps.map(d => d.scheduled),
+        arrivalTimes: topDeps.map(d => d.at),
         arrivalLines,
       });
     } catch (error) {

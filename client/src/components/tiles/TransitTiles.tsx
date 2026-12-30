@@ -15,6 +15,8 @@ export type TrainData = {
   arrivalLines: string[];
   /** Parallel to arrivalMinutes: true = timetable time, shown in gray. */
   arrivalScheduled?: boolean[];
+  /** Parallel to arrivalMinutes: departure as epoch seconds. Commuter rail shows it as a clock time. */
+  arrivalTimes?: (number | null)[];
   alertLines?: string[];
   isBus?: boolean;
 };
@@ -48,8 +50,18 @@ const inlineTime = (right: number, value: string | number, size: number, top: nu
   </div>
 );
 
+// Commuter rail runs every 20 to 60 minutes, so its tiles add the clock time
+// the train leaves next to the minutes.
+const RAIL = /^(LIRR-|MNR-|NJT-)|^SIR$/;
+const clockFmt = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
+const clockOf = (at: number | null | undefined) => (at ? clockFmt.format(new Date(at * 1000)).replace(/\s?[AP]M$/i, "") : null);
+
 export function TrainTile({ data, span, onAlert }: { data: TrainData; span: 1 | 2 | 3; onAlert?: (line: string) => void }) {
   const { direction, destination, subtitle, arrivalMinutes, arrivalLines, arrivalScheduled = [], alertLines = [], isBus } = data;
+  const arrivalTimes = data.arrivalTimes ?? [];
+  const rail = RAIL.test(arrivalLines[0] ?? "");
+  // Clock time for slot i, or null (not rail, unknown, or an empty slot).
+  const clock = (i: number) => (rail && arrivalMinutes[i] !== undefined && arrivalMinutes[i] < 99 ? clockOf(arrivalTimes[i]) : null);
   const tone = (i: number) => (arrivalScheduled[i] && arrivalMinutes[i] !== undefined && arrivalMinutes[i] < 99 ? SCHEDULED : "#fff");
   const lineAt = (i: number) => arrivalLines[i] ?? arrivalLines[0] ?? "";
   const alert = (i: number) => alertLines.includes(lineAt(i));
@@ -59,6 +71,29 @@ export function TrainTile({ data, span, onAlert }: { data: TrainData; span: 1 | 
   // is large enough to read across a room; the two after it sit on the right.
   // Buses keep the layout below, since their destination is the only thing that
   // says which way the bus is going.
+  if (span === 1 && !isBus && rail && clock(0)) {
+    const bigSize = String(mins(arrivalMinutes[0])).length > 2 ? 32 : 40;
+    return (
+      <div style={box}>
+        <div style={card(0, 246)} />
+        {vertical(direction)}
+        <Bullet line={lineAt(0)} x={28} y={17} size={44} alert={alert(0)} onAlert={onAlert} />
+        <div style={{ position: "absolute", left: 80, top: 8 + (40 - bigSize), display: "flex", alignItems: "baseline", gap: 3, fontFamily: font, color: "#fff", lineHeight: 1.1, whiteSpace: "nowrap" }}>
+          <span style={{ fontSize: bigSize, fontWeight: 700, color: tone(0) }}>{mins(arrivalMinutes[0])}</span>
+          <span style={{ fontSize: 12, color: "#cfcfcf" }}>min</span>
+        </div>
+        <span style={{ position: "absolute", left: 81, top: 54, fontFamily: font, fontSize: 11, color: "#cfcfcf", whiteSpace: "nowrap", lineHeight: 1.15 }}>leaves {clock(0)}</span>
+        {[1, 2].map((i) => arrivalMinutes[i] !== undefined && (
+          <div key={i}>
+            <Bullet line={lineAt(i)} x={156} y={18 + (i - 1) * 28} size={14} alert={alert(i)} onAlert={onAlert} />
+            <Text x={174} y={13 + (i - 1) * 28} size={18} bold maxWidth={24} color={tone(i)}>{mins(arrivalMinutes[i])}</Text>
+            <span style={{ position: "absolute", right: 8, top: 20 + (i - 1) * 28, fontFamily: font, fontSize: 11, color: "#cfcfcf", lineHeight: 1.15, whiteSpace: "nowrap" }}>{clock(i) ?? "min"}</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   if (span === 1 && !isBus) {
     return (
       <div style={box}>
@@ -111,14 +146,20 @@ export function TrainTile({ data, span, onAlert }: { data: TrainData; span: 1 | 
       <Text x={textX} y={15} size={20} bold maxWidth={textMax}>{destination}</Text>
       <Text x={textX} y={44} size={15} maxWidth={textMax}>{subtitle}</Text>
       {/* 3 tiles: the next arrival is the largest thing on the card. */}
-      {wide ? inlineTime(box.width - mainW + 18, mins(arrivalMinutes[0]), 62, 7, "min", tone(0)) : stackedTime(213, mins(arrivalMinutes[0]), 46, 9, "min", tone(0))}
+      {wide && clock(0) ? (
+        <>
+          {inlineTime(box.width - mainW + 18, mins(arrivalMinutes[0]), 52, 5, "min", tone(0))}
+          <span style={{ position: "absolute", right: box.width - mainW + 18, top: 57, fontFamily: font, fontSize: 12, color: unit, whiteSpace: "nowrap", lineHeight: 1.15 }}>leaves {clock(0)}</span>
+        </>
+      ) : wide ? inlineTime(box.width - mainW + 18, mins(arrivalMinutes[0]), 62, 7, "min", tone(0))
+        : stackedTime(213, mins(arrivalMinutes[0]), 46, 9, clock(0) ? `min · ${clock(0)}` : "min", tone(0))}
       {[1, 2].map((i) => {
         const x = mainW + 10 + (i - 1) * 128;
         return (
           <div key={i}>
             <div style={card(x, 118)} />
             <Bullet line={lineAt(i)} x={x + 10} y={20} size={39} alert={alert(i)} bus={isBus} onAlert={onAlert} />
-            {stackedTime(x + 84, mins(arrivalMinutes[i]), 46, 9, "min", tone(i))}
+            {stackedTime(x + 84, mins(arrivalMinutes[i]), 46, 9, clock(i) ? `min · ${clock(i)}` : "min", tone(i))}
           </div>
         );
       })}

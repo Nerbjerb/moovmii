@@ -1,6 +1,7 @@
 // Shared pieces for the "What's on the display" lists (phone editor and the
 // tablet's own settings): how an item is named and badged, the size buttons,
 // the tile counter and the clock size options.
+import { LirrBadge } from "@/components/tiles/parts";
 import { useEffect, useRef, useState } from "react";
 import { LINE_ICONS } from "@/lib/lineIcons";
 import { pathDirLabel } from "@/lib/pathSuggest";
@@ -70,7 +71,13 @@ function Badge({ t, names, d }: { t: Item; names: ItemNames; d: number }) {
   }
   if (t.line.startsWith("FERRY-")) return slot(<img src={ferryIconFor(t.line)} alt="NYC Ferry" style={{ width: d * 1.08, height: d * 1.08 }} />);
   if (t.line.startsWith("NJB-")) return box(t.line.replace("NJB-", ""), "#1A2B57");
-  if (RAIL_BADGE.test(t.line)) { const [sys, color] = railMark(t.line); return box(sys, color); }
+  if (t.line.startsWith("LIRR-")) return slot(<LirrBadge line={t.line} size={d * 1.08} />);
+  if (RAIL_BADGE.test(t.line)) {
+    // Metro-North and NJ Transit have real line icons; fall back to initials.
+    if (LINE_ICONS[t.line]) return slot(<img src={LINE_ICONS[t.line]} alt={t.line} style={{ width: d * 1.08, height: d * 1.08, objectFit: "contain" }} />);
+    const [sys, color] = railMark(t.line);
+    return box(sys, color);
+  }
   if (t.line.startsWith("PATH-")) return box(pathRouteShort[t.line] || "PATH", pathRouteColors[t.line] || "#8a8a8a");
   if (isBusLine(t.line)) return box((t.line.split("_")[1] || t.line.replace("BUS-", "")).replace(/-?SBS|\+/g, ""), /SBS|\+/.test(t.line) ? "#00ADEF" : "#0039A6");
   const icon = LINE_ICONS[t.line];

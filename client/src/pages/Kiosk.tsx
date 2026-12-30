@@ -313,7 +313,7 @@ export default function Kiosk() {
   // services (e.g. PATH every few minutes) surface the next catchable trains
   // instead of blanking when the nearest few are all inside the commute window.
   const applyCommuteFilter = (arrival: SubwayArrival): SubwayArrival => {
-    const mapped = arrival.arrivalMinutes.map((mins, i) => ({ mins, line: arrival.arrivalLines[i], scheduled: !!arrival.arrivalScheduled?.[i] }));
+    const mapped = arrival.arrivalMinutes.map((mins, i) => ({ mins, line: arrival.arrivalLines[i], scheduled: !!arrival.arrivalScheduled?.[i], at: arrival.arrivalTimes?.[i] ?? null }));
     const catchable = mapped.filter(({ mins }) => mins >= commuteMinutes); // commuteMinutes 0 keeps all
     // Fall back to the nearest trains when none are catchable, so a row never
     // blanks — e.g. PATH publishes only ~2 trains, which can all sit inside the
@@ -324,6 +324,7 @@ export default function Kiosk() {
       arrivalMinutes: kept.map(f => f.mins),
       arrivalLines: kept.map(f => f.line),
       arrivalScheduled: kept.map(f => f.scheduled),
+      arrivalTimes: kept.map(f => f.at),
     };
   };
 
@@ -338,7 +339,7 @@ export default function Kiosk() {
       mins.push(99);
       lines.push(fallbackLine);
     }
-    return { ...arrival, arrivalMinutes: mins, arrivalLines: lines, arrivalScheduled: mins.map((_, i) => !!arrival.arrivalScheduled?.[i]) };
+    return { ...arrival, arrivalMinutes: mins, arrivalLines: lines, arrivalScheduled: mins.map((_, i) => !!arrival.arrivalScheduled?.[i]), arrivalTimes: mins.map((_, i) => arrival.arrivalTimes?.[i] ?? null) };
   };
 
   // Get preferences for each row
@@ -879,6 +880,7 @@ export default function Kiosk() {
         arrivalMinutes: track.arrivalMinutes,
         arrivalLines: lines,
         arrivalScheduled: track.arrivalScheduled,
+        arrivalTimes: track.arrivalTimes,
         alertLines: Array.from(new Set([t.line, ...lines])).filter((l) => hasAlertForLine(l)),
         isBus: !!track.isBus,
       },

@@ -5,11 +5,12 @@
 // A lookup never waits for a download: until the first load finishes it just
 // returns nothing, and the display shows live times only.
 
-export type ScheduleSystem = "lirr" | "mnr";
+export type ScheduleSystem = "lirr" | "mnr" | "njt";
 
 const SOURCES: Record<ScheduleSystem, string> = {
   lirr: "https://rrgtfsfeeds.s3.amazonaws.com/gtfslirr.zip",
   mnr: "https://rrgtfsfeeds.s3.amazonaws.com/gtfsmnr.zip",
+  njt: "https://www.njtransit.com/rail_data.zip",
 };
 
 export interface ScheduledDeparture {
@@ -24,12 +25,18 @@ export interface ScheduledDeparture {
 
 export interface UpcomingDeparture extends ScheduledDeparture {
   minutes: number;
+  /** Departure as epoch seconds. */
+  at: number;
 }
 
 interface Loaded {
   byStop: Map<string, ScheduledDeparture[]>;
   /** YYYYMMDD → services running that day. */
   servicesOn: Map<string, Set<string>>;
+  /** stop_id → [lat, lon], when the file has stops.txt. */
+  stops: Map<string, [number, number]>;
+  /** route_id → route_short_name, when the file has routes.txt. */
+  routeNames: Map<string, string>;
   loadedAt: number;
 }
 
@@ -107,7 +114,7 @@ export function shiftDate(date: string, days: number): string {
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
 /** Build the in-memory timetable from the text of the GTFS files. */
-export function buildSchedule(files: { trips: string; stopTimes: string; calendar?: string; calendarDates?: string }, today: string): Loaded {
+export function buildSchedule(files: { trips: string; stopTimes: string; calendar?: string; calendarDates?: string; stops?: string; routes?: string }, today: string): Loaded {
   const dates = Array.from({ length: DAYS_KEPT }, (_, i) => shiftDate(today, i - 1));
   const servicesOn = new Map<string, Set<string>>(dates.map((d) => [d, new Set<string>()]));
 
@@ -164,7 +171,15 @@ export function buildSchedule(files: { trips: string; stopTimes: string; calenda
   perTrip.forEach((entry) => { for (const d of entry.deps) d.last = entry.last; });
   byStop.forEach((list) => list.sort((a, b) => a.t - b.t));
 
-  return { byStop, servicesOn, loadedAt: Date.now() };
+  const stops = new Map<string, [number, number]>();
+  if (files.stops) eachRow(files.stops, (get) => {
+    const lat = parseFloat(get("stop_lat")), lon = parseFloat(get("stop_lon"));
+    if (get("stop_id") && Number.isFinite(lat) && Number.isFinite(lon)) stops.set(get("stop_id"), [lat, lon]);
+  });
+  const routeNames = new Map<string, string>();
+  if (files.routes) eachRow(files.routes, (get) => { routeNames.set(get("route_id"), get("route_short_name")); });
+
+  return { byStop, servicesOn, stops, routeNames, loadedAt: Date.now() };
 }
 
 async function load(system: ScheduleSystem): Promise<void> {
@@ -177,7 +192,7 @@ async function load(system: ScheduleSystem): Promise<void> {
   const stopTimes = text("stop_times.txt");
   if (!trips || !stopTimes) throw new Error(`${system} schedule file is missing trips or stop times`);
   const built = buildSchedule(
-    { trips, stopTimes, calendar: text("calendar.txt"), calendarDates: text("calendar_dates.txt") },
+    { trips, stopTimes, calendar: text("calendar.txt"), calendarDates: text("calendar_dates.txt"), stops: text("stops.txt"), routes: text("routes.txt") },
     easternClock(new Date()).date,
   );
   loaded.set(system, built);
@@ -232,11 +247,32 @@ export function upcomingFrom(
       if (delta < 0) continue;
       if (delta > horizonMinutes * 60) break;
       if (!services.has(d.service) || !keep(d)) continue;
-      out.push({ ...d, minutes: Math.floor(delta / 60) });
+      out.push({ ...d, minutes: Math.floor(delta / 60), at: Math.floor(at.getTime() / 1000) + delta });
     }
   }
   out.sort((a, b) => a.minutes - b.minutes);
   return out.slice(0, limit);
+}
+
+/** The timetable's stops and route names, once loaded. */
+export function scheduleInfo(system: ScheduleSystem): Pick<Loaded, "stops" | "routeNames"> | null {
+  ensureSchedule(system);
+  return loaded.get(system) ?? null;
+}
+
+/** The stop with departures nearest to a point, within about 400 m. Null if none or not loaded. */
+export function nearestScheduleStop(system: ScheduleSystem, lat: number, lon: number): string | null {
+  ensureSchedule(system);
+  const data = loaded.get(system);
+  if (!data) return null;
+  let best: string | null = null;
+  let bestD = 0.004 ** 2;
+  data.stops.forEach(([la, lo], id) => {
+    if (!data.byStop.has(id)) return;
+    const d = (la - lat) ** 2 + ((lo - lon) * 0.76) ** 2;
+    if (d < bestD) { bestD = d; best = id; }
+  });
+  return best;
 }
 
 /** Upcoming scheduled departures at a stop; empty until the timetable loads. */
@@ -267,4 +303,28 @@ export function mergeScheduled<T extends { minutes: number }>(
     ...live.map((a) => ({ ...a, scheduled: false })),
     ...scheduled.filter((s) => s.minutes > lastLive + gapMinutes).map((s) => ({ ...s, scheduled: true })),
   ].sort((a, b) => a.minutes - b.minutes);
+}
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * Read a New York wall-clock time such as "30-Dec-2026 01:32:00 PM" as an
+ * instant, whatever time zone the server itself runs in. Null if unreadable.
+ */
+export function parseEasternTime(text: string): Date | null {
+  const m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M)?$/i.exec((text || "").trim());
+  if (!m) return null;
+  const month = MONTHS.indexOf(m[2].toLowerCase());
+  if (month < 0) return null;
+  let hour = +m[4];
+  if (m[7]) hour = (hour % 12) + (m[7].toUpperCase() === "PM" ? 12 : 0);
+  const wall = Date.UTC(+m[3], month, +m[1], hour, +m[5], +(m[6] || 0));
+  // Find the instant whose New York clock reads `wall`: guess, measure, correct.
+  let guess = wall;
+  for (let i = 0; i < 2; i++) {
+    const c = easternClock(new Date(guess));
+    const shown = Date.UTC(+c.date.slice(0, 4), +c.date.slice(4, 6) - 1, +c.date.slice(6, 8)) + c.seconds * 1000;
+    guess += wall - shown;
+  }
+  return new Date(guess);
 }

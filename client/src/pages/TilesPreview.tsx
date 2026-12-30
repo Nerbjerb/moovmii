@@ -30,6 +30,22 @@ if (new URLSearchParams(window.location.search).get("sched")) {
   for (const item of SAMPLE) if (item.kind === "train" && marks[item.id]) (item.data as any).arrivalScheduled = marks[item.id];
 }
 
+// ?rail=1 shows LIRR, Metro-North and NJ Transit tiles at each size.
+if (new URLSearchParams(window.location.search).get("rail")) {
+  const rail = (id: string, label: string, line: string, size: 1 | 2 | 3, destination: string, subtitle: string, direction = "Inbound"): TileScreenItem => ({
+    id, label, kind: "train", size,
+    data: { direction, destination, subtitle, arrivalMinutes: [12, 44, 74], arrivalLines: [line, line, line], arrivalScheduled: [false, false, true], arrivalTimes: [12, 44, 74].map((m) => Math.floor(Date.now() / 1000) + m * 60) },
+  });
+  SAMPLE.splice(0, SAMPLE.length,
+    rail("r1", "Rockville Centre", "LIRR-1", 1, "Manhattan", "Penn Station"),
+    rail("r2", "Roslyn", "LIRR-3", 2, "Queens", "Jamaica"),
+    rail("r3", "Great Neck", "LIRR-9", 3, "Manhattan", "Penn Station"),
+    rail("r4", "Yonkers", "MNR-1", 1, "Manhattan", "Grand Central"),
+    rail("r5", "Metropark", "NJT-NE", 1, "New York", "Metropark"),
+    rail("r6", "Hempstead", "LIRR-2", 1, "Manhattan", "Penn Station"),
+  );
+}
+
 // ?citibike=1 shows one Citi Bike station at each tile size.
 if (new URLSearchParams(window.location.search).get("citibike")) {
   SAMPLE.splice(0, SAMPLE.length,
